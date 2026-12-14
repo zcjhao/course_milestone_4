@@ -1,0 +1,11 @@
+- Boot: /app/server.py stdlib SQLite REST service; /app/start.sh supervises real Redis, 3 HTTP nodes, and IRC gateway.
+- Verified: health on 8000/8001/8002; Redis PONG; Redis and node-8001 kill/respawn.
+- Verified: auth register/login/me and validation errors; profile update.
+- Verified: workspace create/list/detail, members, channel create/join/leave, cross-node persistence, messages, threads/replies.
+- Verified: reactions add/remove, pins persist/list/delete, archive/unarchive and archived-write 423.
+- Verified: DM creation/self rejection, files upload/download, invitations create/list/accept, search, read state.
+- Verified: private-channel denial for non-members, groups create/list, roles schema/handler, pagination validation/cursors.
+- Verified: SPA static selectors/button colors and functional auth/channel/message/thread flows.
+- Verified: WebSocket handshake/subscribe/resume replay; IRC registration, JOIN/PING, IRC->web message, web->IRC bridge.
+- Remaining limitations: some advanced admin commands and full browser polish may be incomplete.
+- Avoid killing by name; use saved PIDs or ss port owners. DB=/app/data/huddle.db.
