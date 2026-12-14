@@ -326,6 +326,8 @@ class DefaultAgent:
         except OSError:
             return None
         failing = [line for line in out.splitlines() if line.split(" ", 1)[0] in ("DOWN", "ERROR", "MISSING", "WRONG", "SKIPPED")]
+        if not any(line.startswith("api-coverage:") for line in out.splitlines()):
+            failing = ["DOWN     the probes stopped without a report (the cluster dropped connections or is not running)"]
         summary_lines = [line for line in out.splitlines() if line.startswith(("api-coverage:", "routes:"))]
         self.messages[-1].setdefault("extra", {})["submit_check"] = {"failing": len(failing), "summary": summary_lines}
         print(f"[submit-check] {len(failing)} failing probes", flush=True)

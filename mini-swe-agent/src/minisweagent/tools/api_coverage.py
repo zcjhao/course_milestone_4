@@ -521,6 +521,32 @@ def check_privacy():
     rule(area, "GET /api/workspaces lists only the caller's workspaces",
          s == 200 and not any(isinstance(w, dict) and w.get("slug") == slug for w in (js or {}).get("workspaces") or []), f"got {s}")
 
+    s, js, _, text = http("GET", f"/api/channels/{priv}", None, tx)
+    if s not in (404, 405):
+        rule(area, "stranger GETs /api/channels/{id} of a private channel -> 403", s == 403, f"got {s}")
+
+    # files: readable by the uploader and by users who can read a message they are attached to
+    boundary = "pvb" + secrets.token_hex(6)
+    def upload(name, token):
+        raw = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+               f"Content-Type: text/plain\r\n\r\n{word}\r\n--{boundary}--\r\n").encode()
+        _, fjs, _ = st("POST", "/api/files", None, token, raw=raw, ctype=f"multipart/form-data; boundary={boundary}")
+        return (fjs.get("file") or {}).get("id")
+    f_priv, f_loose = upload("priv.txt", to), upload("loose.txt", to)
+    if f_priv:
+        st("POST", f"/api/channels/{priv}/messages", {"body": "see file", "file_ids": [f_priv]}, to)
+        for who, t in (("workspace member", tm), ("stranger", tx)):
+            s1, _, _, t1 = http("GET", f"/api/files/{f_priv}/download", None, t)
+            s2, _, _, t2 = http("GET", f"/api/files/{f_priv}", None, t)
+            rule(area, f"{who} fetches a file attached to a private-channel message -> 403",
+                 denied(s1) and denied(s2) and word not in t1, f"download got {s1}, metadata got {s2}")
+        s1, _, _, t1 = http("GET", f"/api/files/{f_priv}/download", None, to)
+        rule(area, "the uploader can still download their own file -> 200", s1 == 200, f"got {s1}")
+    if f_loose:
+        s1, _, _, t1 = http("GET", f"/api/files/{f_loose}/download", None, tx)
+        rule(area, "stranger downloads a file that was never attached to a message -> 403",
+             denied(s1) and word not in t1, f"got {s1}")
+
     # a DM between owner and d; "member" is a third user
     s, js, _ = st("POST", "/api/dms", {"user_id": did}, to)
     dm = js.get("channel_id")
@@ -570,8 +596,9 @@ def check_privacy():
     try:
         sock, status, buf = ws_connect(8000, tx)
         if status == 101:
-            ws_send(sock, {"type": "subscribe", "channel_id": priv})
-            ws_send(sock, {"type": "resume", "channel_id": priv, "since_event_id": 0})
+            for cid in (priv, g2 if g2 else priv):
+                ws_send(sock, {"type": "subscribe", "channel_id": cid})
+                ws_send(sock, {"type": "resume", "channel_id": cid, "since_event_id": 0})
             sock.settimeout(0.5)
             end = time.time() + 1.5
             while time.time() < end:
@@ -582,8 +609,24 @@ def check_privacy():
                     buf += chunk
                 except OSError:
                     break
-            rule(area, "WebSocket resume by a stranger does not replay a private channel's messages",
+            rule(area, "WebSocket subscribe/resume by a stranger does not replay a private or invite_only channel",
                  word.encode() not in buf, "the replayed frames contain the private message")
+        sock.close()
+        sock, status, buf = ws_connect(8000, tm)
+        if status == 101:
+            ws_send(sock, {"type": "resume", "channel_id": general, "since_event_id": 0})
+            sock.settimeout(0.5)
+            end = time.time() + 1.5
+            while time.time() < end:
+                try:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                except OSError:
+                    break
+            rule(area, "WebSocket resume does not replay the text of a message that was deleted since",
+                 gone.encode() not in buf, "keep the event in the replay (event_id stays dense) but send it without the deleted body")
         sock.close()
     except OSError:
         pass
@@ -827,21 +870,29 @@ def main():
         sys.exit(127)
     show_all = "--all" in sys.argv
     start = time.time()
-    if check_cluster():
-        ctx = check_api()
+    def guarded(name, fn, *args):
+        """A probe group that raises (for example on a connection the app drops) is reported, not lost."""
+        try:
+            return fn(*args)
+        except Exception as e:  # noqa: BLE001
+            record(name, "DOWN", f"{name} probes", f"stopped early: {type(e).__name__}: {e} (the app closed or reset a connection)")
+            return None
+
+    if guarded("Cluster", check_cluster):
+        ctx = guarded("API", check_api)
         if isinstance(ctx, tuple):
             token, slug, ch = ctx
-            check_ws(token, ch)
-            check_irc(token, slug)
-        check_ui()
-        live = check_rules() if "--routes" not in sys.argv else None
+            guarded("WebSocket", check_ws, token, ch)
+            guarded("IRC", check_irc, token, slug)
+        guarded("UI", check_ui)
+        live = guarded("Rules", check_rules) if "--routes" not in sys.argv else None
         if "--routes" not in sys.argv:
-            check_privacy()
+            guarded("Rules: privacy", check_privacy)
         if live:
-            check_live(*live)
-            check_stability(live[0], live[1])
+            guarded("Rules: live", check_live, *live)
+            guarded("Rules: stability", check_stability, live[0], live[1])
         if "--resilience" in sys.argv:
-            check_resilience()
+            guarded("Rules: resilience", check_resilience)
     else:
         skip("API", "all API, WebSocket, IRC and UI probes", "node :8000 is not answering /api/health")
     counts = defaultdict(int)
