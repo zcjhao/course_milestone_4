@@ -1,0 +1,15 @@
+# Huddle implementation notes
+- [ ] Core service and supervisor
+- [ ] Auth/profiles
+- [ ] Workspaces/channels/roles
+- [ ] Messages/threads/reactions/pins
+- [ ] DMs/files/search
+- [ ] Groups/invitations/mentions/read state
+- [ ] WebSocket/IRC/resilience
+- [ ] SPA hooks and smoke tests
+- [x] Core service, supervisor, health on 8000-8002, Redis PING
+- [x] Auth, profiles, workspaces/channels, messages/threads/reactions/pins
+- [x] DMs, files upload/download metadata, search, read state
+- [x] IRC handshake/PING/JOIN basics and WebSocket handshake/subscribe
+- [ ] Full access control, fanout/replay, invitations/groups, SPA interaction polish
+- [x] privacy read checks verified with correct tokens
