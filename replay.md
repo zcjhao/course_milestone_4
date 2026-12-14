@@ -1,11 +1,43 @@
 # Milestone 4 replay instructions
 
-- Name(s):
-- UNI(s):
+- Name(s): @@NAMES@@
+- UNI(s): @@UNIS@@
 
 How staff replay your final setup ("All improvements") from an empty `/app` and run the hidden
 tests. Keep every change inside the repo.
 
 - **Files changed or added:**
+  - `mini-swe-agent/src/minisweagent/agents/default.py`: working memory (notes file, budget meter,
+    context trimming, early-submit hold), submit check, kill guard, contract ledger hooks (off).
+  - `mini-swe-agent/src/minisweagent/agents/interactive.py`: applies the submit holds and the kill
+    guard to the agent class the harness uses.
+  - `mini-swe-agent/src/minisweagent/tools/api_coverage.py` and `tools/__init__.py`: the probes the
+    submit check runs (routes, behaviour rules, access rules, stability, `--resilience`).
+  - `mini-swe-agent/src/minisweagent/tools/contract_ledger.py`, `mini-swe-agent/tests/tools/`: the
+    contract ledger and its tests (off in the final setup).
+  - `mini-swe-agent/pyproject.toml`: registers the `api-coverage` and `contract-ledger` commands.
+  - `tasks/slack-clone-course/course-staff-files/final_task/agent_llm_config/mswea-openai-gpt-5.6-luna-no-reasoning.yaml`
+    and `mswea-bedrock-gpt-5.6-luna-no-reasoning.yaml`: the prompt text for each improvement (inside
+    `{% if %}` blocks) and the flags in the `agent:` section. The two files have the same `agent:`
+    section. The final setup's flags are already set:
+    `api_coverage_tool: false`, `memory: true`, `contract_ledger: false`, `submit_check: true`,
+    `kill_guard: true`.
+  - `tasks/slack-clone-course/course-staff-files/final_task/environment/milestone-specs/milestone-4-specs/README.md`:
+    the only file in `/spec`. It says there are no specs and that `/spec` must not be edited.
 - **Setup steps:**
+  1. Nothing to install beyond the course setup (Docker, `uv`, key in `dev.env`). The agent code is
+     installed into the container by the run itself.
+  2. Link the spec folder (the run script refuses to start without it):
+     ```bash
+     cd tasks/slack-clone-course/student-files
+     ln -sfn ../course-staff-files/final_task/environment/milestone-specs/milestone-4-specs spec
+     ```
+  3. Do not change any flag in the yaml: the committed values are the final setup.
 - **Commands:**
+  ```bash
+  cd tasks/slack-clone-course/student-files
+  ./run_student_openai.sh 4
+  ```
+  Our Milestone 4 runs used the course's Bedrock route, because our OpenAI key had expired:
+  `./run_student_bedrock.sh 4 --n-attempts 1` (same model, GPT 5.6 Luna, and the same `agent:`
+  section). Either command runs the final setup.
