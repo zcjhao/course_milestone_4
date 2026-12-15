@@ -1,7 +1,7 @@
 # Milestone 4 replay instructions
 
-- Name(s): @@NAMES@@
-- UNI(s): @@UNIS@@
+- Name(s): Jiahao Chen Zhou, Seoyoon Jeong
+- UNI(s): jc6980, sj3477
 
 How staff replay your final setup ("All improvements") from an empty `/app` and run the hidden
 tests. Keep every change inside the repo.
