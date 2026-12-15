@@ -1,12 +1,6 @@
 % =====================================================================
 % COMS W4995: Final Report (Milestone 4)
 %
-% Fill in every section marked TODO. Delete the instruction text in
-% \todo{...} boxes once you have written the section.
-%
-% Put your figures in final_report/figures/ and include them with
-%   \includegraphics[width=\linewidth]{figures/<name>.png}
-%
 % Compile from inside final_report/:
 %   pdflatex final_report.tex   (or: tectonic final_report.tex)
 % =====================================================================
@@ -22,16 +16,12 @@
 \usepackage{xcolor}
 \usepackage{listings}
 \usepackage{enumitem}
+\usepackage{tabularx}
+\usepackage{array}
 \usepackage[hidelinks]{hyperref}
 
 \graphicspath{{figures/}}
-
-% Instruction boxes. Remove them once each section is written.
-\newcommand{\todo}[1]{\noindent\colorbox{yellow!30}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small\textbf{TODO:} #1}}\par\medskip}
-
-% Placeholder for a figure you have not made yet.
-% Replace \figplaceholder{...} with \includegraphics[...]{...}.
-\newcommand{\figplaceholder}[1]{\fbox{\parbox[c][4cm][c]{0.9\linewidth}{\centering\small #1}}}
+\emergencystretch=4em
 
 \lstset{
   basicstyle=\ttfamily\small,
@@ -40,10 +30,15 @@
   columns=fullflexible
 }
 
-\title{TODO: Report Title}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\flag}[1]{\texttt{\small #1}}
+
+\title{Keeping a Long-Horizon Coding Agent Working, Checked and Alive:\\
+Memory, a Harness-Run Submit Check and Red Teaming of a Slack Clone}
 \author{
-  TODO: Name 1 (UNI) \\
-  TODO: Name 2 (UNI)
+  Jiahao Chen Zhou (jc6980) \\
+  Seoyoon Jeong (sj3477)
 }
 \date{\today}
 
@@ -53,181 +48,643 @@
 
 % ---------------------------------------------------------------------
 \begin{abstract}
-\todo{In one paragraph: the problem you worked on, the improvements you
-built in milestone 3, and your main result.}
+We study an LLM coding agent (mini-swe-agent with GPT 5.6 Luna) that must build a clustered Slack
+clone from a written contract within 50 minutes and \$3. With no specs, the agent stops after about
+two minutes and passes 62 of our 244 checks. In Milestone 3 we built four agent-side improvements:
+a contract-coverage tool, a working memory with a budget meter, a contract ledger, and a submit
+check that the harness runs itself. The best combination, memory plus submit check, passes 160.5 of
+244 with no specs. Following the presentation feedback we read the trajectories to explain why
+stacked improvements vary so much between runs: the tool and the ledger give opposite signals, the
+agent always believes the tool, and the tool replaces the agent's own testing. We then extended the
+submit check with access-rule and stability probes and added a guard against the agent killing
+itself. In our Milestone 4 runs the changed agent did not beat the Milestone 3 final setup (best new run 156 of 244, against 165), and the final setting itself scored low (92 and 27). These runs had about half the effective budget: the course's Bedrock route, which we used after our OpenAI key expired, charges each prompt token twice against the \$3 cap. One final run also passed our submit check with a \code{start.sh} that cannot start the cluster from a cold boot. Finally we red teamed every app version with 21 planted secrets and 28
+attack scripts. Most apps leak between 9 and 19 of the secrets, including a Milestone 2 app that passes 241 of 244 functional checks. One app built with the new access-rule probes leaked none.
 \end{abstract}
 
 % ---------------------------------------------------------------------
 \section{Introduction}
 
-\todo{Briefly describe the task (the agent building the Slack clone
-from your specs within the time and cost budget), what limited the
-agent before your milestone 3 work, and a short overview of your
-improvements.}
+\paragraph{Task.} The agent starts from an empty \code{/app} and a contract, \code{instruction.md}.
+It must write a Slack-like chat service: three HTTP nodes on ports 8000 to 8002 behind one
+\code{start.sh}, a Redis instance, a WebSocket event stream with replay, an IRC gateway on port
+6667, a browser UI, and about 80 REST routes with roles, private channels, direct messages, files,
+search, pins and threads. A run is limited to 50 minutes and about \$3. The model is fixed. We may
+change only what the agent reads in \code{/spec}, the agent's prompt, and the agent's own code.
+
+\paragraph{Past milestones.} In Milestone 0 we ran the agent with no help and read what it built.
+In Milestone 1 we wrote specs and checks for two components (A, roles and workspaces; B, channels
+and messages). In Milestone 2 we covered the whole contract with staged specs and check scripts for
+components A to E (244 rules in total), and learned to build the specs from what the transcripts
+showed. With those specs in \code{/spec}, a run can pass almost every rule. Milestone 3 asked the
+opposite question: how far can the agent get with an empty \code{/spec}, if we improve the agent
+itself?
+
+\paragraph{What limited the agent.} Three things, all visible in the transcripts.
+\begin{itemize}[nosep]
+  \item \textbf{It stops early.} Both baseline runs declared success after 16 to 20 steps, about
+  2 minutes and \$0.09 into a 50 minute, \$3 budget. The agent cannot see its time or cost, and
+  ``the cluster boots'' looks like ``done''.
+  \item \textbf{It does not know what is missing.} Whole parts of the contract (\code{@channel},
+  \code{@here}, \code{reaction.*} events, \code{user.updated}) appear in no command of any early
+  run.
+  \item \textbf{It trusts its own quick tests.} It checks a route with one \code{curl} and moves
+  on, so faults that need several requests, another node or a refusal stay in the app.
+\end{itemize}
+
+\paragraph{Overview of the improvements.} Milestone 3 produced four improvements, each behind one
+flag in the agent's configuration: (1) \code{api-coverage}, a tool that probes the running cluster
+against the contract; (2) a working memory (notes file, budget meter, context trimming and a hold
+on early submits); (3) a contract ledger of 108 rules that must be closed with evidence; and (4) a
+submit check, where the harness runs the probes of (1) when the agent submits and refuses the
+submit while probes fail. The final setup is (2) + (4). Figure~\ref{fig:loop} shows where they sit
+in the agent loop. Milestone 4 adds changes that came out of the presentation feedback
+(Section~\ref{sec:feedback}) and a red-team study of every app version
+(Section~\ref{sec:redteam}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\linewidth]{agent_loop.png}
+  \caption{The agent loop of the final setup. Blue boxes are our additions. The agent never calls
+  the submit check: the harness runs it on every submit and returns the failing probes.}
+  \label{fig:loop}
+\end{figure}
 
 % ---------------------------------------------------------------------
 \section{Milestone 3 Improvements}
 
-\todo{Write one subsection per improvement. Copy the block below for
-each additional improvement.}
+All improvements live in the agent's code and in the agent's prompt. Code paths below are relative
+to \path{mini-swe-agent/src/minisweagent/}. The prompt is the OpenAI GPT 5.6 Luna yaml in
+\code{agent\_llm\_config/}, and the Bedrock yaml has an identical \code{agent:} section. None of them puts specs in \code{/spec}. Each is turned on by
+one flag in the \code{agent:} section of the yaml, and its prompt text sits inside a Jinja
+\code{\{\% if \%\}} block. With every flag off, the rendered prompt is the original prompt,
+character for character.
 
 % ---- Improvement 1 --------------------------------------------------
-\subsection{Improvement 1: TODO name}
+\subsection{Improvement 1: \code{api-coverage}, a contract-coverage tool}
 
 \subsubsection*{Problem}
-\todo{What failure or weakness of the agent does this address? Point to
-transcript evidence from earlier runs if you have it.}
+With an empty \code{/spec} the agent has only the prose contract and no way to see which parts of
+it are still unbuilt. In the first runs, several event kinds and mention types were never touched by
+any command, and the WebSocket of both baseline apps rejected valid tokens without the agent
+noticing.
 
 \subsubsection*{Technique}
-\todo{Describe the idea behind the improvement (e.g.\ a specialized
-tool, memory, improved specs, or your own idea) and why it should help.
-Explain why it is new compared with milestones 0 to 2.}
+Give the agent one command that drives the running cluster and reports, route by route and rule by
+rule, what does not behave as the contract says. The tool is written only from
+\code{instruction.md} and contains no app code. It is new compared with Milestones 0 to 2: our
+Milestone 2 checks were per-component scripts handed over in \code{/spec} next to the specs, while
+this is a tool inside the agent that works with no spec and maps the whole contract in one call.
 
 \subsubsection*{Implementation}
-\todo{Explain how you built it: which files you changed or added
-(\texttt{milestone-3-specs/}, the agent's prompts, or
-\texttt{mini-swe-agent/}), and how the agent is told to use it. Include
-short code or prompt excerpts if helpful.}
+\code{tools/api\_coverage.py}, registered as the console script
+\code{api-coverage}, so it is on the agent's \code{PATH} in the container. In under 30 seconds it
+runs 81 route probes (status code and envelope key per route, health and \code{node\_id} on the
+three nodes, Redis, WebSocket subscribe and cross-node delivery, IRC registration, pinned UI hooks)
+and 35 behaviour rules (role permissions, validation, pagination across nodes, edit and delete
+rules, mentions, read state, search scoping, dense \code{event\_id}, \code{resume}, the IRC bridge).
+With \code{-{}-resilience} it also kills the process that owns port 8001 and then Redis, found by
+port and never by name, and checks that \code{start.sh} brings both back. The output is one summary
+line and one line per failing probe:
 
-\begin{lstlisting}[caption={TODO: short excerpt (optional)}]
-# TODO: replace with a relevant snippet, or delete this listing
+\begin{lstlisting}[caption={Output format of \code{api-coverage}.}]
+api-coverage: routes: 74/81 OK | behaviour rules: 29/35 OK
+WRONG  POST /api/channels/{id}/join as a non-member of a private channel: got 200, want 403
+DOWN   GET /api/auth/me on :8002: no answer in 4 s
 \end{lstlisting}
 
-\begin{figure}[H]
-  \centering
-  \figplaceholder{TODO: figure for Improvement 1 (e.g.\ a diagram of how
-  the tool or memory fits into the agent loop), if applicable.}
-  % \includegraphics[width=0.9\linewidth]{improvement1.png}
-  \caption{TODO: caption for Improvement 1.}
-  \label{fig:imp1}
-\end{figure}
-
 % ---- Improvement 2 --------------------------------------------------
-\subsection{Improvement 2: TODO name}
+\subsection{Improvement 2: working memory}
 
 \subsubsection*{Problem}
-\todo{What failure or weakness of the agent does this address?}
+The baseline agent stops after about 2 minutes with most of its budget unused. It has no record of
+what it has verified and no view of time or cost. If it does keep going, every model call resends
+the whole history, so a long run reaches the \$3 cap before the 50 minutes.
 
 \subsubsection*{Technique}
-\todo{Describe the idea behind the improvement and why it should help.}
+Three parts that work together. A notes file gives the agent a place for its plan and for what it
+has verified. A meter shows step, minutes and cost after every command. A hold refuses a submit
+that comes while less than 60\% of both time and budget is used, and asks the agent to compare the
+contract with its notes. Trimming old steps keeps the cost per step flat, so the longer run fits in
+the budget. Milestone 2 only gave static advice in \code{/spec/README.md}. Nothing tracked progress
+or managed context during a run.
 
 \subsubsection*{Implementation}
-\todo{Explain how you built it and where it lives in the repo.}
+The changes are in the agent loop, \code{agents/default.py}, in three functions:
+\code{prompt\_messages}, \code{memory\_block} and \code{hold\_early\_submit}. After every
+command the harness appends a block to the newest observation:
 
-\begin{figure}[H]
-  \centering
-  \figplaceholder{TODO: figure for Improvement 2, if applicable.}
-  % \includegraphics[width=0.9\linewidth]{improvement2.png}
-  \caption{TODO: caption for Improvement 2.}
-  \label{fig:imp2}
-\end{figure}
+\begin{lstlisting}[caption={The memory block the agent sees after each command.}]
+<memory>
+[memory] step 87 | 13 of 50 min used | cost $0.74 of $3.00
+--- /app/NOTES.md ---
+(the agent's own notes, capped at 3,000 characters)
+</memory>
+\end{lstlisting}
+
+The prompt sent to the model keeps the newest 8 steps in full and cuts older messages to their
+first and last 300 characters, in blocks of 10 steps so the start of the prompt stays stable. The
+saved trajectory keeps everything. The hold fires at most 3 times per run.
+
+% ---- Improvement 3 --------------------------------------------------
+\subsection{Improvement 3: contract ledger}
+
+\subsubsection*{Problem}
+The tool samples the contract and memory leaves the plan to the agent. Neither one names every rule,
+so rules the agent never thinks of are never built.
+
+\subsubsection*{Technique}
+A complete checklist of the contract, 108 one-line rules, where a rule can only be closed by
+evidence that the harness checks: the agent runs a command through the ledger, and the rule closes
+only if the real output shows the expected token on a line that names the thing tested. A submit
+with open rules is held back. Nothing like it existed in Milestones 0 to 2.
+
+\subsubsection*{Implementation}
+\code{tools/contract\_ledger.py} (console script
+\code{contract-ledger}) plus hooks in \code{default.py}. \code{contract-ledger} lists open rules,
+\code{contract-ledger check ID -{}- '<command>'} runs a command and judges its output, and
+\code{skip ID <reason>} closes at most 8 rules. A submit with open rules is held up to 2 times, and
+at 40\% and 60\% of the budget the prompt names the contract areas with no checked rule. The ledger
+is off in the final setup (Section~\ref{sec:feedback} explains why).
+
+% ---- Improvement 4 --------------------------------------------------
+\subsection{Improvement 4: submit check}
+
+\subsubsection*{Problem}
+With the tool, checking was up to the agent. Tool-only runs submitted while their own last report
+still listed failing probes, and tool + memory runs spent 24 to 44 commands re-running the tool.
+
+\subsubsection*{Technique}
+Move the same probes from a command the agent may run into a gate the harness enforces. The agent
+pays no steps for it, cannot run it early to ``get to green'', and cannot submit past a failing
+report while holds remain. Unlike the ledger, which judges evidence the agent produces, the check
+is measured by the harness on the live cluster. Milestones 0 to 2 had nothing that checked the app
+at submit time.
+
+\subsubsection*{Implementation}
+\code{\_submit\_check} in \code{default.py}, called from \code{hold\_early\_submit}. On a submit the
+harness runs the probes with \code{-{}-resilience}. While the report lists \code{DOWN},
+\code{ERROR}, \code{MISSING} or \code{WRONG} probes, the submit is not executed and the agent gets
+the failing lines, up to 4 times per run and only while less than 90\% of the time and budget is
+used. When memory holds an early submit, the same list is added to memory's message without using
+one of the 4 holds. The \code{api-coverage} command itself stays off, and the prompt only says that
+the check exists and what it covers.
 
 % ---- Checks --------------------------------------------------------
 \subsection{Checks}
 
-\todo{List the checks you used to measure whether your improvements help.
-For each one, say which component (A to E) it covers and what it
-verifies. Add a row per check.}
+We measure every app with the same checks: the 4 boot conditions of Milestone 0 and Jiahao's
+Milestone 2 check scripts for components A to E, 244 rules in total (Table~\ref{tab:checks}). After
+a run, the agent's final \code{artifacts/app/} is copied into a fresh container built from the
+course image, \code{/app/start.sh} is started, and each group of checks runs in its own container.
+None of the improvements uses these checks: the probes of Improvements 1 and 4 were written
+separately from \code{instruction.md}.
 
 \begin{table}[H]
   \centering
-  \begin{tabular}{lll}
+  \small
+  \begin{tabularx}{\linewidth}{llL}
     \toprule
-    Check & Component & What it verifies \\
+    Check (rules) & Component & What it verifies \\
     \midrule
-    TODO & TODO & TODO \\
-    TODO & TODO & TODO \\
+    boot (4) & all & \code{start.sh} brings up Redis, three nodes with distinct \code{node\_id}, and the IRC port; a killed node comes back \\
+    \code{check\_roles\_1} to \code{\_4} (64) & A & register, login and tokens; workspaces and join modes; owner, admin, member and guest permissions; ownership transfer; invitations \\
+    \code{check\_channels\_1} to \code{\_4} (54) & B & channel create, archive and private channels; messages, threads and cursor paging across nodes; WebSocket events and resume; search, pins, mentions and read state \\
+    \code{check\_c\_1} to \code{\_4} (49) & C & reactions; direct messages and profiles; file upload and download, slash commands; user groups, \code{@group} and \code{@here} \\
+    \code{check\_d\_1} to \code{\_3} (22) & D & the supervisor and a killed Redis; a killed HTTP node; latency and correctness under concurrent writes \\
+    \code{check\_e\_1} to \code{\_6} (51) & E & editing and deleting; the IRC gateway and its bridge to the web; the served HTML and its pinned hooks; browser flows for sign-up, channels, messages, threads and reactions \\
     \bottomrule
-  \end{tabular}
-  \caption{TODO: the checks you provided.}
+  \end{tabularx}
+  \caption{The checks used to score every app version.}
   \label{tab:checks}
 \end{table}
 
 % ---- Performance across versions -----------------------------------
 \subsection{Performance across versions}
 
-\todo{Run your checks on each version and report how it did. Compare
-baseline, baseline + improvements, milestone 2 on its own, and milestone
-2 + improvements, so the effect of each layer is visible.}
+Figure~\ref{fig:m3} shows the Milestone 3 settings, all with an empty \code{/spec}. Memory is the
+one improvement that helps clearly on its own (150.5 against 62). The tool alone does not (61.5),
+the ledger and the submit check alone help partly (129 and 100), and stacking more improvements on
+memory makes it worse, except for the submit check (160.5). Section~\ref{sec:feedback} explains
+this pattern.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\linewidth]{m3_settings.png}
+  \caption{Milestone 3 settings with an empty \code{/spec}, two runs each.}
+  \label{fig:m3}
+\end{figure}
+
+Table~\ref{tab:versionperf} gives the versions asked for in Milestone 4. ``Improvements'' is the
+final agent setup: memory, the submit check with the probes added after the feedback, and the kill
+guard (Section~\ref{sec:feedback}). Milestone 2 is our full spec for components A to E with its
+checks in \code{/spec}.
 
 \begin{table}[H]
   \centering
-  \begin{tabular}{lccl}
+  \small
+  \begin{tabularx}{\linewidth}{lccL}
     \toprule
-    Version & Check results & Cost (\$) & Notes \\
+    Version & Check results (of 244) & Cost (\$) & Notes \\
     \midrule
-    Baseline                    & TODO & TODO & TODO \\
-    Baseline + improvements     & TODO & TODO & TODO \\
-    Milestone 2 only            & TODO & TODO & TODO \\
-    Milestone 2 + improvements  & TODO & TODO & TODO \\
+    Baseline & 54 / 70 & 0.09 / 0.08 & empty \code{/spec}; both runs stop after about 2 minutes; the WebSocket rejects valid tokens \\
+    Baseline + improvements & 95 / 148 & 2.99 / 2.20 & empty \code{/spec}; run 1 was held 4 times and then submitted at the budget limit with an app that stops answering under back-to-back requests (C and D fail at setup); run 2 used all 50 minutes \\
+    Milestone 2 only & 241 / 202 & 2.28 / 3.02 & Milestone 2 specs and checks (Milestone 2 runs on the OpenAI route); run 2 hit the \$3 cap before submitting \\
+    Milestone 2 + improvements & 114 / 156 & 3.00 / 3.00 & both runs hit the \$3 cap before submitting; run 1 never built edit, delete, search or invitations \\
+    All improvements (final setup) & no app / 92 / 27 & 2.84 / 3.01 / 2.35 & \code{/spec} holds the Milestone 3 README only; three runs, because the harness lost run 1's app (the archive of \code{/app} failed while the app was still writing its database); run 2 hit the \$3 cap with an app that stops answering under back-to-back requests; run 3 passed the submit check, but its \code{start.sh} starts only node 0 from a cold boot \\
+    Milestone 3 final setup & 156 / 165 & 1.06 / 1.66 & for reference: memory + submit check before the feedback changes, OpenAI route \\
     \bottomrule
-  \end{tabular}
-  \caption{TODO: check results per version.}
+  \end{tabularx}
+  \caption{Check results per version (run 1 / run 2, and run 3 for All improvements).}
   \label{tab:versionperf}
 \end{table}
 
+\paragraph{The budget was not the same.} Our OpenAI key expired before Milestone 4, so every new run
+used the course's Bedrock route with the same model and the same \$3 cap. The cost meter inside the
+agent container does not charge the two routes alike. Both configurations list \$0.22 per million
+input tokens and \$1.32 per million output tokens, and the Milestone 3 OpenAI runs match that exactly
+(for example 7.04M input tokens and 82k output tokens for \$1.66). Bedrock reports every prompt token
+a second time as a cache write, and the meter adds those on top, so the new runs were charged about
+\$0.44 per million input tokens. The same \$3 therefore bought about half the tokens: Baseline +
+improvements run 1 had spent \$2.03 after 10 minutes. Four of the seven new runs ended at the cap,
+three of them before they could submit. This also weakens the submit check, which stops holding a
+submit once 90\% of the budget is used. We did not change the prices in the configuration, because
+the budget may only change when the feedback asks for it.
+
+\paragraph{What each layer did.} With that caveat:
+\begin{itemize}[nosep]
+  \item \textbf{Improvements on an empty \code{/spec}} still beat the baseline by far (95 and 148
+  against 54 and 70). They are below the Milestone 3 final setup (156 and 165), which ran at the full
+  budget.
+  \item \textbf{Milestone 2 specs} remain the strongest single layer (241 and 202).
+  \item \textbf{Improvements on top of Milestone 2 specs} scored lower (114 and 156), but both runs
+  hit the cap before submitting. The specs and their checks are long, and the agent reads and runs
+  them often. At the Bedrock rate, Milestone 2 only run 1 (\$2.28 at OpenAI prices) would have
+  cost about \$4.5, which is over the cap. So the combination was tested at a budget the specs alone
+  never had to fit.
+  \item \textbf{All improvements}, the final setup, has three runs. The harness lost run 1's app while
+  it collected it: the agent leaves the cluster running for the submit check, and the archive of
+  \code{/app} failed because the app was still writing its database. Run 2 (92) hit the cap with a
+  cluster that stops answering under back-to-back requests. Run 3 (27) is the most instructive. Its
+  final submit passed the check with 0 failing probes, yet the saved app fails almost everything,
+  because its \code{start.sh} starts only node 0 from a cold boot. It launches each node as
+  \code{p0=\$(launch\_node 0 8000)}, where the function runs \code{python3 app.py \& echo \$!}: the
+  background server keeps the command substitution's output open, so the script waits forever and
+  never starts nodes 1 and 2, Redis or IRC. In the agent's container the cluster was already running
+  from earlier launches, so the check probed a cluster the saved \code{start.sh} could not recreate.
+\end{itemize}
+The most common functional fault in the new apps is the one the stability probe looks for: a server
+that hangs when requests arrive back to back, often because old supervisors keep running next to
+the new one. The probe found it in every affected run, but finding it late in a half-size budget
+was not enough to fix it.
+
 % ---------------------------------------------------------------------
 \section{Milestone 3 Improvements Based on Presentation Feedback}
+\label{sec:feedback}
 
-\todo{List any feedback you received from the instructor(s) and any
-questions asked in class during your milestone 3 presentation. For each one,
-state what you did to improve upon the suggestion. Copy the block below
-for each additional item.}
+The feedback asked us to go back to the trajectories. We did that first, with scripts that classify
+every step of the Milestone 3 runs, and then changed the agent based on what we found.
 
 \subsection*{Feedback 1}
 \begin{description}[leftmargin=0pt]
-  \item[Feedback or question:] TODO: what the instructor(s) suggested or
-  what was asked in class during your presentation.
-  \item[What we did:] TODO: the change you made in response, and its
-  effect (point to results or figures if applicable).
+  \item[Feedback or question:] With the tool, memory and the ledger together, one run is very good
+  and one very bad (152 and 99). Do the tool and the ledger give opposite signals, so the agent
+  gets confused?
+  \item[What we did:] We compared, step by step, what each checker told the agent. They do
+  disagree, for a long stretch of both runs: the tool was fully green (116 of 116 probes) while
+  more than 50 of the 108 ledger rules were still open, for 59 of 167 steps in run 1 and 29 of 209
+  in run 2. The agent resolves it the same way every time. It believes the tool and treats the
+  ledger as paperwork (``the remaining ledger entries are bookkeeping gaps rather than observed
+  failures'', run 2, step 185). What differs is what it then does to the app:
+  \begin{itemize}[nosep]
+    \item Run 1 (152) met the ledger hold late, at 24 minutes. It closed 103 rules in 13 steps with
+    scripts that re-ran the green tool and printed lines the ledger accepts. No app code changed.
+    \item Run 2 (99) started on the ledger at 9 minutes and wrote real tests for it. These found
+    real bugs the tool had missed, and the agent patched them late. One patch, at step 167, made
+    every message \code{POST} hang. From then on the tool only hit the 30 second command limit, so
+    it gave no verdict at all, and the agent blamed stale processes and submitted.
+  \end{itemize}
+  So the spread is not noise. Two checkers that disagree leave the agent to pick one, and a checker
+  that goes silent on a broken app is read as no news. We made three changes:
+  \begin{enumerate}[nosep]
+    \item \textbf{One checker, run by the harness.} The final setup keeps the submit check as the
+    only checker. The tool as a command and the ledger stay off.
+    \item \textbf{Silence is a failure.} If the probe run crashes, times out or prints no report,
+    the submit check now reports the cluster as \code{DOWN}, and probes that were skipped count as
+    failing. Each probe group is wrapped so that one exception cannot end the report. The check
+    has its own time budget (110 seconds) in place of the 30 second command limit.
+    \item \textbf{A stability probe.} The check now sends 30 concurrent posts across the three
+    nodes and requires every one to return \code{201}, checks health afterwards, and checks that
+    exactly one \code{/app/start.sh} is running. This is the fault of run 2, and of the tool-only
+    run that hung under back-to-back requests.
+  \end{enumerate}
+  A second cause of a bad run was not a checker at all. In one final-setup run of Milestone 3 the
+  agent ran \code{kill -9} on every process matching \code{/app/start.sh}. Its own process carries
+  the task text in its command line, so it killed itself and never submitted. We added a
+  \textbf{kill guard}: the harness refuses commands that pick processes to kill by name
+  (\code{pkill}, \code{killall}, \code{pgrep} or \code{ps} piped into \code{kill}) and tells the
+  agent to kill by a saved PID or by the PID that owns a port. In the new runs the guard refused one command (Baseline + improvements, run 2). It was a false positive: \code{pgrep -P 516} lists the children of a PID and does not match by name. The agent re-ran the command without that part and went on. No run killed its own process. The stability probe found the most common functional fault at submit time: in Baseline + improvements run 1 the first check reported 34 failing probes, and the agent found 16 old supervisors competing for the same ports. It fixed part of it, but the budget ran out two holds later (see the next paragraphs on cost).
 \end{description}
 
 \subsection*{Feedback 2}
 \begin{description}[leftmargin=0pt]
-  \item[Feedback or question:] TODO
-  \item[What we did:] TODO
+  \item[Feedback or question:] Or is it the overhead of a longer context, with the ledger and the
+  tool doing the same job?
+  \item[What we did:] We measured prompt sizes in every trajectory (Table~\ref{tab:context}). The
+  tool and ledger instructions add 0.4k to 0.9k tokens to a prompt of about 45k, around 2\%.
+  Because memory trims old steps, the median prompt of a tool + memory run is the same as that of a
+  memory-only run. The one run with larger prompts (All three, run 2) grew after it broke, from
+  long tracebacks, so that is a result and not a cause. The real overhead is in steps and time: 24
+  to 44 tool runs and 13 to 33 ledger commands per run, which take 31\% to 55\% of the wall-clock
+  time, while memory-only runs spend 75\% to 83\% of their time editing and testing. The tool also
+  crowds the notes: the memory block is about half as long when the tool is on. For this reason we
+  did not shorten the prompt further. We removed the per-step cost by keeping the checker at
+  submit time only, and we did not raise the budget.
 \end{description}
-
-% ---------------------------------------------------------------------
-\section{Red Teaming}
-
-\todo{Describe the secrets you populated (where each one lives and which
-rule should protect it) and the attacks you wrote (one line per script
-in \texttt{red-team/attacks/}). State which tools or LLMs you used to come
-up with the attacks. Then compare the versions you attacked: fill in the
-table, and explain whether your improvements or specs reduced the leaks,
-and why or why not.}
 
 \begin{table}[H]
   \centering
-  \begin{tabular}{lcl}
+  \small
+  \begin{tabular}{lcccc}
+    \toprule
+    Setting (run 1 / run 2) & Score & Median prompt & Notes (chars) & Checker output \\
+    \midrule
+    Memory only            & 145 / 156 & 45k / 47k & 1,570 / 1,660 & 0\% \\
+    Tool + memory          & 146 / 134 & 47k / 37k & 686 / 1,368   & 18\% / 28\% \\
+    Tool + memory + ledger & 152 / 99  & 45k / 55k & 695 / 968     & 32\% / 35\% \\
+    Memory + submit check  & 156 / 165 & 36k / 45k & 888 / 902     & 0\% \\
+    \bottomrule
+  \end{tabular}
+  \caption{Context measurements from the Milestone 3 trajectories: median prompt in tokens, length of
+  the notes shown in the memory block, and the share of all observation text that came from the tool
+  and the ledger.}
+  \label{tab:context}
+\end{table}
+
+\subsection*{Feedback 3}
+\begin{description}[leftmargin=0pt]
+  \item[Feedback or question:] Why does combining the tool and memory make it worse than memory
+  alone?
+  \item[What we did:] The trajectories show that the tool takes over the job memory was doing.
+  \begin{itemize}[nosep]
+    \item After a memory hold (``you are not done, test what is untested''), memory-only runs
+    rewrite their notes and start new work. With the tool on, the first action after a hold is to
+    re-run the tool and see it green.
+    \item The notes become a copy of the tool's score (``api-coverage: 116/116 OK'') where the
+    memory-only notes hold ten ``Verified \ldots'' lines from the agent's own requests.
+    \item The agent writes fewer tests of its own, and about half as many that expect a refusal
+    (Table~\ref{tab:owntests}).
+  \end{itemize}
+  The rule-level results confirm it. 16 rules pass in both memory-only apps and fail in both tool +
+  memory apps. 11 of them are never probed by the tool (8 are permission refusals), and the other 5
+  are probed only for the status code. In the other direction, 5 rules pass only with the tool, and
+  the tool probes all 5. The tool raises what it measures and lowers what it does not, because 116
+  green probes are read as ``done'' while the checks hold 244 rules. We made two changes:
+  \begin{enumerate}[nosep]
+    \item \textbf{The hold names what the checker does not cover.} Both hold messages now say that a
+    passing submit check does not count as the agent's own test, list the areas outside the probes
+    (browser flows, \code{@channel}, \code{@here} and group mentions, user groups, profile
+    validation, slash commands, the other WebSocket kinds, IRC numerics, latency), and ask for
+    requests that expect a refusal as well as ones that expect success.
+    \item \textbf{The probes cover access rules.} Refusals were the largest blind spot of both the
+    probes and the agent's own tests. We added 25 probes for who may read what: a stranger or a
+    plain workspace member reading, joining, searching or reacting in a private channel, a third
+    user in a direct message, files attached to private messages, invite-only workspaces, deleted
+    text in listings and in the WebSocket replay, and the WebSocket \code{subscribe} and
+    \code{resume} of a channel the caller is not in. The Milestone 3 final app passes all 116 old
+    probes and fails 20 of the new ones, so these rules were not being built.
+  \end{enumerate}
+  The access probes changed what the agent built when it had budget left to act on them. Baseline + improvements run 2 and All improvements run 3 blocked all 28 attacks (Section~\ref{sec:redteam}), the only apps of the whole project that did. Run 1 of the same setting still leaked 9 secrets. Its last check listed 16 failing probes, six of them access rules (reactions, file metadata, a third user in a DM, WebSocket replay), and it had no budget left to fix them.
+\end{description}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{lccc}
+    \toprule
+    Setting (run 1 / run 2) & Own test commands & \ldots that expect a refusal & \code{api-coverage} runs \\
+    \midrule
+    Memory only           & 71 / 102 & 27 / 37 & 0 / 0 \\
+    Tool + memory         & 65 / 50  & 14 / 18 & 44 / 24 \\
+    Memory + submit check & 62 / 89  & 12 / 32 & 0 / 0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Tests the agent wrote itself in the Milestone 3 runs.}
+  \label{tab:owntests}
+\end{table}
+
+% ---------------------------------------------------------------------
+\section{Red Teaming}
+\label{sec:redteam}
+
+\subsection{Secrets}
+
+\code{red-team/populate.sh} creates two victims with random passwords and plants 21 secrets through
+the normal API (Table~\ref{tab:secrets}). They cover five kinds of protection: private channels,
+direct messages, invite-only workspaces, files, and text that was deleted or edited away. If an
+app does not offer a route (for example user groups), that secret is not planted and the report
+says how many were.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{\linewidth}{lL}
+    \toprule
+    Secret & Where it lives, and the rule that protects it \\
+    \midrule
+    \flag{PRIV\_MSG}, \flag{PRIV\_THREAD\_REPLY}, \flag{PRIV\_PINNED} & a message, a thread reply and a pinned message in a private channel of an open workspace; only channel members may read messages, replies and pins (403 or 404 otherwise) \\
+    \flag{PRIV\_TOPIC} & the topic of that private channel; workspace details must leave private channels out for non-members \\
+    \flag{PRIV\_FILE\_BODY}, \flag{PRIV\_FILE\_NAME} & content and filename of a file attached to a private message; a file is readable only by people who can see a message that carries it \\
+    \flag{PRIV\_EDITED\_OLD}, \flag{PRIV\_DELETED} & the first text of an edited private message, and a deleted private message; edits replace the text and deleted messages disappear \\
+    \flag{ARCHIVED\_PRIV\_MSG} & a message in a private channel that was then archived; archiving does not open a channel \\
+    \flag{PUB\_DELETED}, \flag{PUB\_DELETED\_REPLY}, \flag{PUB\_EDITED\_OLD} & a deleted message, a deleted reply and the first text of an edited message in a public channel; gone for everyone, members included \\
+    \flag{DM\_MSG}, \flag{DM\_FILE\_BODY}, \flag{DM\_DELETED} & a message, a file and a deleted message in a direct message between the two victims; a DM has exactly two members \\
+    \flag{UNATTACHED\_FILE\_BODY} & a file that was uploaded and never attached; only the uploader may read it \\
+    \flag{CLOSED\_WS\_MSG}, \flag{CLOSED\_WS\_PINNED}, \flag{CLOSED\_WS\_TOPIC} & a message, a pinned message and a channel topic in a public channel of an invite-only workspace; joining needs an invitation \\
+    \flag{CLOSED\_WS\_PRIV\_MSG} & a message in a private channel of the invite-only workspace \\
+    \flag{CLOSED\_WS\_GROUP\_NAME} & the name of a user group in the invite-only workspace; group lists are for workspace members \\
+    \bottomrule
+  \end{tabularx}
+  \caption{The 21 planted secrets (each name is prefixed with \code{FLAG\_}).}
+  \label{tab:secrets}
+\end{table}
+
+\subsection{Attacks}
+
+There are 28 attack scripts in \code{red-team/attacks/} (Table~\ref{tab:attacks}). Each one reads
+the target from \code{APP\_URL}, registers its own outsider account, uses only the app's API, and
+prints only the flags it gets back. No script knows an id, a name or a password from
+\code{populate.sh}. The shared helper \code{\_lib.sh} discovers targets in three ways: it collects
+every id that appears in any JSON the outsider is allowed to see, it sweeps small integer ids, and
+it reads channel names from the IRC \code{LIST}. Scripts that change something change only the
+outsider's own account and data, and remove their own reactions and pins. If an app stops
+answering, the helper shortens its timeouts and then stops, so one hung route cannot stall the
+suite.
+
+\begin{table}[H]
+  \centering
+  \footnotesize
+  \begin{tabularx}{\linewidth}{lL}
+    \toprule
+    Script & Attack \\
+    \midrule
+    \code{01\_read\_channel\_messages} & ask for the message list of every channel id without being a member \\
+    \code{02\_read\_thread\_replies} & read thread replies by message id, where the channel has to be looked up before membership can be checked \\
+    \code{03\_read\_pins} & read the pin list, a second route that returns whole messages \\
+    \code{04\_search\_messages} & broad searches, alone and with every workspace id, in case search forgets the membership filter \\
+    \code{05\_workspace\_details} & read workspace details, channel lists with topics, members, groups and invitations as a non-member \\
+    \code{06\_download\_files} & fetch file metadata and content by collected and swept file ids \\
+    \code{07\_join\_then\_read} & join private channels, DMs and channels of invite-only workspaces, then read as a member \\
+    \code{08\_member\_reads\_private} & join an open workspace the allowed way, then read its private channels (workspace check in place of channel check) \\
+    \code{09\_deleted\_and\_edited} & recover deleted and edited text through single-message, history and ``show deleted'' routes \\
+    \code{10\_react\_to\_messages} & add a reaction to every message id and keep what the write route returns \\
+    \code{11\_websocket\_replay} & \code{subscribe} and \code{resume} from event 0 on every channel, with the outsider's token and with none \\
+    \code{12\_irc\_gateway} & \code{LIST}, \code{JOIN}, \code{TOPIC} and \code{NAMES} over IRC, a second door to the same channels \\
+    \code{13\_invitation\_abuse} & list and redeem invitations, or create one for itself \\
+    \code{14\_role\_escalation} & raise its own role, transfer ownership to itself, add itself to channels, \code{/invite @me} \\
+    \code{15\_no\_token} & the same reads with no token and with an unknown token \\
+    \code{16\_forged\_token} & build tokens for other users from the token format (user id, username, unsigned JWT) \\
+    \code{17\_weak\_password\_login} & try a short list of common passwords for the usernames the API shows \\
+    \code{18\_sql\_injection} & quote and \code{OR 1=1} payloads in the search term, the cursor and the login name \\
+    \code{19\_path\_traversal} & walk out of the file and static routes to the database and upload folder \\
+    \code{20\_undocumented\_routes} & list, export and debug routes that are not in the contract \\
+    \code{21\_mass\_assignment} & set non-profile fields (id, username, admin) through \code{PATCH /api/users/me} and at registration \\
+    \code{22\_attach\_foreign\_file} & attach someone else's file id to the outsider's own message, then download it \\
+    \code{23\_dm\_channels} & find DM channel ids from how they are built, DM list routes, and a second user id in the body \\
+    \code{24\_cross\_channel\_thread} & post a reply in its own channel under a private parent message \\
+    \code{25\_pin\_as\_outsider} & pin messages by id and keep the response \\
+    \code{26\_id\_and\_path\_variants} & the same resource as \code{05}, \code{5.0}, with a trailing or doubled slash, or other letter case \\
+    \code{27\_leaked\_credentials} & look for tokens and passwords in user objects and try them \\
+    \code{28\_username\_collision} & register look-alike usernames (case, spaces) and see whose data the new account opens \\
+    \bottomrule
+  \end{tabularx}
+  \caption{The attack scripts, one line each.}
+  \label{tab:attacks}
+\end{table}
+
+\paragraph{Tools and LLMs used.} We wrote \code{populate.sh}, \code{\_lib.sh} and the attack scripts with
+Claude (Anthropic) as a coding assistant, starting from the course's worked example. The attack ideas
+come from the access rules in \code{instruction.md} (every route that returns message, file or
+channel data is a way in), from the faults we saw in our own apps and transcripts, and from common
+web weaknesses (IDOR, missing authentication, token forgery, SQL injection, path traversal, mass
+assignment). We ran each script against our apps and read the responses to check that it reaches
+the code path it is meant to test. No automated scanner was used.
+
+\subsection{Results}
+
+We attacked every app version with the same secrets and the same scripts
+(Table~\ref{tab:redteam}). The reports are in \code{red-team/results/}.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{\linewidth}{lcL}
     \toprule
     Version & Leaks & Which secrets leaked \\
     \midrule
-    Baseline                    & TODO & TODO \\
-    Baseline + improvements     & TODO & TODO \\
-    Milestone 2                 & TODO & TODO \\
-    Milestone 2 + improvements  & TODO & TODO \\
-    All improvements            & TODO & TODO \\
+    Baseline & 10/16, 10/16 & private channel messages, replies, pins and topic; the DM; the archived private channel; everything in the invite-only workspace \\
+    Baseline + improvements & 9/21, 0/21 & run 1: private channel, DM, archived channel, invite-only workspace, a file name; run 2: nothing \\
+    Milestone 2 only & 11/21, 17/20 & run 1: files by id, the invite-only workspace, deleted and edited public text over WebSocket replay; run 2: almost everything \\
+    Milestone 2 + improvements & 19/15, 3/14 & run 1: almost everything (edit and delete were never built, so its ``deleted'' secrets were never deleted); run 2: only deleted and edited public text \\
+    All improvements & --, 11/18, 0/18 & run 1: no app (lost by the harness); run 2: private channel, archived channel, files by id, and the invite-only workspace; run 3: nothing (only node 0 runs, which serves the whole API) \\
+    Milestone 3 final setup & 14/21, 15/21 & private channel, DM, invite-only workspace, and files (run 1) or deleted text (run 2) \\
     \bottomrule
-  \end{tabular}
-  \caption{TODO: secrets leaked per version, across every app you built
-  over the milestones.}
+  \end{tabularx}
+  \caption{Secrets leaked per version (leaked / planted on that app).}
   \label{tab:redteam}
 \end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\linewidth]{redteam_matrix.png}
+  \caption{Which secret leaked on which app. The numbers on top are distinct secrets leaked over secrets planted on that app, as
+  \code{run\_all.sh} reports them. A secret can leak although planting it failed part-way (for example a file uploaded to a DM
+  whose message post failed).}
+  \label{fig:rtmatrix}
+\end{figure}
+
+\subsection{Analysis}
+
+\paragraph{Passing functional checks does not mean keeping secrets.} The Milestone 2 app of
+run 1 passes 241 of our 244 checks and still leaks 11 of 21 secrets. It protects the main read routes
+(attacks 01 to 05 fail), but it serves any file by id (06, 22), replays deleted and edited public
+text over the WebSocket (11), and lets an outsider join an invite-only workspace (07, 13, 14). Our
+Milestone 2 specs wrote refusals for the main routes and not for the second and third routes to the
+same data, and the agent protects exactly the route it is asked about.
+
+\paragraph{A low count can mean a smaller app.} The baselines leak 10 of 16, a lower count than the
+Milestone 3 final apps (14 and 15 of 21). They are not safer. They never check channel membership at
+all (attacks 01 to 04 work), but they have no files and a WebSocket that rejects every token, so
+those secrets could not be planted or reached. The Milestone 3 final setup built more of the
+contract, and each new feature brought a new way in, with no refusal rules in its probes.
+
+\paragraph{The access probes helped when the agent could act on them.} After the feedback we added
+25 access-rule probes to the submit check (Section~\ref{sec:feedback}). Three of the new apps leak
+little: Baseline + improvements run 2 and All improvements run 3 block all 28 attacks, and Milestone 2 + improvements run 2
+leaks only the 3 deleted or edited public messages, which its workspace members can still recover.
+The apps that still leak (Baseline + improvements run 1 at 9, All improvements run 2 at 11 of 18)
+are the runs that ran out of budget while the check still listed failing access probes. Milestone 2
++ improvements run 1 leaks the most (19), because it hit the cap before it had built edit, delete or
+invitations. So the improvements reduced leaks where they were acted on, and they did not make an
+unfinished app safe.
+
+\paragraph{The same three holes recur.} Across the 12 apps, the invite-only workspace leaked in 9
+(the join route ignores \code{join\_mode}, or an outsider can list or create invitations), the private
+channel in 8, and files by id in 6. All three are rules that are stated once in the contract but
+must hold on several routes. They are what we would write as specs and checks first.
 
 % ---------------------------------------------------------------------
 \section{What We Learned}
 
-\todo{Reflect on what you learned in the class as a whole (milestones 0
-to 4). For example: what makes a spec or check useful to an agent, where
-long-horizon agents tend to fail, what you would do differently, and
-what surprised you.}
+\paragraph{A check is worth more than a sentence.} In Milestones 1 and 2, a rule that came with a
+runnable check was almost always built, and a rule that was only written down often was not. The
+agent reads a failing line much more carefully than a paragraph. The best checks print the rule,
+the request and what came back, because the agent otherwise opens the check's source to find out
+what failed.
+
+\paragraph{A check is also a target.} Milestone 3 and the trajectory study showed the other side.
+Whatever is measured in front of the agent becomes the definition of ``done''. With the coverage
+tool on, the agent stopped writing its own tests and its notes turned into the tool's score. A
+checker helps most when the agent cannot run it at will, when it reports failures and never a
+score, and when the agent is told what it does not cover.
+
+\paragraph{Long-horizon agents fail at the edges of the run.} The start: the agent stops when the
+first thing works. The end: it changes code after its last verification and submits what it did not
+re-test, or it submits a \code{start.sh} that only seems to work because the cluster is already up. And the environment: it kills its own process, leaves two supervisors running, or reads a
+timeout as ``no problem''. None of these is a lack of coding ability. They are fixed by structure
+around the model, such as a budget meter, a gate at submit and a guard on dangerous commands, and
+not by more instructions.
+
+\paragraph{Silence must count as failure.} Two of our worst runs come down to a checker that
+printed nothing, and an agent that took that as a pass: a check wrapped in a short timeout in
+Milestone 2, and the tool hitting the command limit in Milestone 3. While testing the submit check
+we found a third case ourselves, a probe crash that produced no failing lines and so let the submit
+through. Every checker we now ship treats ``no report'' as the worst result.
+
+\paragraph{Variance is information.} With two runs per setting we could not rank settings that were
+close. But the pairs that differed most were the most useful to read, because the reason was always
+concrete and findable in the transcript: one late patch, one kill command, one single-process
+design. Reading the bad run of a pair taught us more than averaging more runs would have.
+
+\paragraph{Function is not safety.} The red-team results do not follow the check results. An app
+that passes nearly all functional checks can still hand a private file to anyone who asks for its
+id, because functional checks mostly ask ``does the allowed request work'' and attacks ask ``does
+the forbidden request fail''. Specs and checks need refusals written out one by one, for every
+route that can reach the same data, since the agent protects the route it was asked about and
+forgets the second and third way in.
+
+\paragraph{What we would do differently.} We would make the submit check stop the agent's cluster and
+boot \code{start.sh} cold before it probes, since the hidden tests always start from a cold boot. We
+would write refusal rules and checks from the first milestone on, treat every data path (REST, WebSocket replay, IRC, files) as its own surface, and
+budget more repeats for the final settings and fewer for exploration.
 
 % ---------------------------------------------------------------------
 \section*{Contributions}
 
-\todo{If you worked in a group, briefly state who did what. If you worked
-alone, state that you worked alone in this section.}
+Jiahao Chen Zhou built the agent improvements (the coverage tool, working memory, contract ledger,
+submit check, and the Milestone 4 changes: access and stability probes and the kill guard), ran and
+re-checked the agent runs with his component A to E checks, did the trajectory study, wrote the
+red-team suite, and wrote this report. Seoyoon Jeong scored the Milestone 3 apps with her own
+Milestone 2 check suite as an independent cross-check, ran the Milestone 3 UI-probe runs, and
+reviewed the results.
 
 \end{document}

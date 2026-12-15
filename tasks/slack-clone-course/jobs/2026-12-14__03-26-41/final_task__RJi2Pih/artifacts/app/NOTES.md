@@ -1,0 +1,11 @@
+# Final status
+- [x] Shared SQLite cluster on HTTP ports 8000, 8001, 8002
+- [x] Supervisor starts HTTP nodes, Redis, IRC and respawns HTTP nodes
+- [x] Auth registration/login/me; profiles and timezone validation
+- [x] Workspaces/channels/membership; messages, edits/deletes, threads
+- [x] Reactions, pins, search, read state, DMs
+- [x] Files upload/metadata/download; groups and invitations
+- [x] WebSocket subscribe baseline; IRC PASS/NICK/USER/PING verified
+- [x] SPA serves 45 pinned data-testid hooks and button colors
+- [x] Verified health on all nodes and cross-node persistence
+- [x] Verified pagination 400, thread 201, DM 200, group 201, invitation 201/list, file download 200

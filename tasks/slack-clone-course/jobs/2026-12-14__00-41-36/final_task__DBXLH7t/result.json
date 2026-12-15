@@ -1,0 +1,115 @@
+{
+    "id": "0f7cfdad-f991-42fc-ac57-c7de4116513e",
+    "task_name": "abundant/slack-clone",
+    "trial_name": "final_task__DBXLH7t",
+    "trial_uri": "file:///Users/jhc/Desktop/Columbia/.worktrees/M4-BI-1/tasks/slack-clone-course/jobs/2026-12-14__00-41-36/final_task__DBXLH7t",
+    "task_id": {
+        "path": "tasks/slack-clone-course/course-staff-files/final_task"
+    },
+    "source": null,
+    "task_checksum": "950b9d0abda9d22fa08b368f2e7d3a56ba71f327fda47e228828bc80cdddba3f",
+    "config": {
+        "task": {
+            "path": "tasks/slack-clone-course/course-staff-files/final_task",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": null
+        },
+        "trial_name": "final_task__DBXLH7t",
+        "trials_dir": "/Users/jhc/Desktop/Columbia/.worktrees/M4-BI-1/tasks/slack-clone-course/jobs/2026-12-14__00-41-36",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "mini_swe_agent_local:MiniSweAgentLocal",
+            "import_path": null,
+            "model_name": "bedrock/converse/arn:aws:bedrock:us-east-1:635930436939:application-inference-profile/5pz7zgpffjov",
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {
+                "config_file": "/Users/jhc/Desktop/Columbia/.worktrees/M4-BI-1/tasks/slack-clone-course/course-staff-files/final_task/agent_llm_config/mswea-bedrock-gpt-5.6-luna-no-reasoning.yaml",
+                "cost_limit": 3
+            },
+            "env": {
+                "AWS_ACCESS_KEY_ID": "${AWS_ACCESS_KEY_ID}",
+                "AWS_SECRET_ACCESS_KEY": "${AWS_SECRET_ACCESS_KEY}",
+                "AWS_REGION": "us-east-1",
+                "AWS_DEFAULT_REGION": "us-east-1"
+            },
+            "mcp_servers": []
+        },
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "disable": true
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "job_id": "22f0afd3-36dd-4d65-86f6-521ad46e2f48"
+    },
+    "agent_info": {
+        "name": "mini-swe-agent-local",
+        "version": "2.4.6",
+        "model_info": {
+            "name": "converse/arn:aws:bedrock:us-east-1:635930436939:application-inference-profile/5pz7zgpffjov",
+            "provider": "bedrock"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 6508857,
+        "n_cache_tokens": 8737,
+        "n_output_tokens": 95135,
+        "cost_usd": 2.9894097200000003,
+        "rollout_details": null,
+        "metadata": null
+    },
+    "verifier_result": null,
+    "exception_info": null,
+    "started_at": "2026-12-14T05:41:41.091453Z",
+    "finished_at": "2026-12-14T05:58:11.052723Z",
+    "environment_setup": {
+        "started_at": "2026-12-14T05:41:41.315314Z",
+        "finished_at": "2026-12-14T05:41:44.862186Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-12-14T05:41:44.862618Z",
+        "finished_at": "2026-12-14T05:43:36.115062Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-12-14T05:43:36.120665Z",
+        "finished_at": "2026-12-14T05:58:00.280801Z"
+    },
+    "verifier": null,
+    "step_results": null
+}
