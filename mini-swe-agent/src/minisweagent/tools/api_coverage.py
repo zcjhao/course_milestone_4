@@ -878,6 +878,13 @@ def main():
             record(name, "DOWN", f"{name} probes", f"stopped early: {type(e).__name__}: {e} (the app closed or reset a connection)")
             return None
 
+    if "--cold-boot" in sys.argv:
+        from minisweagent.tools.cold_boot import check_cold_boot
+
+        global DEADLINE
+        booting = time.time()
+        guarded("Rules: cold boot", check_cold_boot, rule)
+        DEADLINE += time.time() - booting  # the restart does not eat into the probes' time
     if guarded("Cluster", check_cluster):
         ctx = guarded("API", check_api)
         if isinstance(ctx, tuple):

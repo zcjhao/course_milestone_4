@@ -76,6 +76,9 @@ class AgentConfig(BaseModel):
     submit_check_hold_until: float = 0.9
     """A submit is held back by the submit check only while less than this fraction of the time and budget
     is used, up to `submit_check_max_holds` times per run."""
+    submit_check_cold_boot: bool = False
+    """The submit check first stops the running cluster and starts it again with `/app/start.sh`, so that a
+    cluster assembled by hand cannot pass for one that the script can start. It stays running."""
     submit_check_timeout_seconds: int = 150
     submit_check_probe_budget_seconds: int = 110
     """The submit check runs outside the 30 s shell limit, so the probes get this long and none is skipped."""
@@ -315,14 +318,16 @@ class DefaultAgent:
             and (not cfg.cost_limit or self.cost < cfg.submit_check_hold_until * cfg.cost_limit)
         ):
             return None
+        timeout = cfg.submit_check_timeout_seconds + (30 if cfg.submit_check_cold_boot else 0)  # time to restart
         try:
             out = subprocess.run(
-                [sys.executable, "-m", "minisweagent.tools.api_coverage", "--resilience"],
-                capture_output=True, text=True, timeout=cfg.submit_check_timeout_seconds,
+                [sys.executable, "-m", "minisweagent.tools.api_coverage", "--resilience"]
+                + (["--cold-boot"] if cfg.submit_check_cold_boot else []),
+                capture_output=True, text=True, timeout=timeout,
                 env=os.environ | {"MSWEA_API_COVERAGE": "1", "MSWEA_API_COVERAGE_BUDGET": str(cfg.submit_check_probe_budget_seconds)},
             ).stdout
         except subprocess.TimeoutExpired:
-            return [f"DOWN     api-coverage --resilience did not finish in {cfg.submit_check_timeout_seconds}s (the cluster hangs)"]
+            return [f"DOWN     api-coverage --resilience did not finish in {timeout}s (the cluster hangs)"]
         except OSError:
             return None
         failing = [line for line in out.splitlines() if line.split(" ", 1)[0] in ("DOWN", "ERROR", "MISSING", "WRONG", "SKIPPED")]
@@ -335,12 +340,18 @@ class DefaultAgent:
 
     def _submit_check_list(self, failing: list[str]) -> str:
         shown = "\n".join(failing[:60]) + (f"\n[... {len(failing) - 60} more]" if len(failing) > 60 else "")
+        cfg = self.config
         rerun = (
             "re-run `api-coverage --resilience` yourself until it is clean"
             if self.config.api_coverage_tool
             else "test each fix with your own requests (the probe command is not available to you; it runs again when you submit)"
         )
-        return (
+        restarted = (
+            "The harness stopped your cluster and started it again with `/app/start.sh`; that one is still running. "
+            if cfg.submit_check_cold_boot
+            else ""
+        )
+        return restarted + (
             f"Submit check: the harness probed your running cluster (every route of the contract, about 35 behaviour "
             f"rules, the access rules for private channels, DMs, invite_only workspaces and deleted messages, a burst of "
             f"concurrent posts, and a SIGKILL of the process on :8001 and of `redis-server`) and {len(failing)} probes fail. "
