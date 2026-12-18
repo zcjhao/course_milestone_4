@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import litellm
+import litellm.cost_calculator  # newer litellm no longer loads it with the package
 from pydantic import BaseModel
 
 from minisweagent.exceptions import FormatError
