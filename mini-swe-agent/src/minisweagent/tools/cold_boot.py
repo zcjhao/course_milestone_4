@@ -11,8 +11,12 @@ import os
 import re
 import signal
 import socket
+import json
+import secrets
 import subprocess
 import time
+import urllib.error
+import urllib.request
 from collections.abc import Callable
 
 APP_DIR = "/app"
@@ -20,6 +24,7 @@ START_SH = "/app/start.sh"
 LOG_PATH = "/tmp/cold-boot.log"
 PORTS = (8000, 8001, 8002, 6667, 6379)
 BOOT_SECONDS = 20
+TERM_SECONDS = 3
 INTERPRETERS = re.compile(r"(sh|bash|dash|python[\d.]*|node)$")
 
 
@@ -130,20 +135,32 @@ def remove_stale_pid_files(dead: set[int], directories: tuple[str, ...]) -> list
     return removed
 
 
+def signal_all(pids: set[int], signum: int) -> None:
+    for p in pids:
+        try:
+            os.kill(p, signum)
+        except OSError:
+            pass
+
+
 def stop_cluster() -> bool:
-    """SIGKILL the cluster and wait until its ports are free. False if something keeps restarting it."""
-    killed: set[int] = set()
+    """Stop the cluster and wait until its ports are free. False if something keeps restarting it.
+
+    SIGTERM comes first so that the traps in `start.sh` can release their own lock files; whatever is
+    still running after a few seconds is SIGKILLed.
+    """
+    killed = cluster_pids(read_processes(), port_owners(), os.getpid())
+    signal_all(killed, signal.SIGTERM)
+    until = time.time() + TERM_SECONDS
+    while time.time() < until and cluster_pids(read_processes(), port_owners(), os.getpid()):
+        time.sleep(0.3)
     for _ in range(10):
         owners = port_owners()
         pids = cluster_pids(read_processes(), owners, os.getpid())
         if not pids and not owners:
             break
         killed |= pids
-        for p in pids:
-            try:
-                os.kill(p, signal.SIGKILL)
-            except OSError:
-                pass
+        signal_all(pids, signal.SIGKILL)
         time.sleep(0.5)
     remove_stale_pid_files(killed | zombie_pids(), ("/tmp", APP_DIR))
     return not port_owners()
@@ -167,6 +184,53 @@ def log_tail() -> str:
             return " / ".join(f.read().split("\n")[-6:]).strip(" /")[-300:]
     except OSError:
         return ""
+
+
+def call(method: str, path: str, port: int, body=None, token: str | None = None) -> tuple[int, dict]:
+    """One JSON request. Returns (status, body); status 0 means no answer."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None)
+    req.add_header("Content-Type", "application/json")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            status, text = r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        status, text = e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        return 0, {"error": f"{type(e).__name__}: {e}"}
+    try:
+        js = json.loads(text)
+    except ValueError:
+        return status, {"text": text[:80]}
+    return status, js if isinstance(js, dict) else {}
+
+
+def check_core(rule: Callable[[str, str, bool, str], bool]) -> None:
+    """The basic flow on a freshly started cluster: sign up on each node, log in, post and read across nodes.
+    Only behaviour that instruction.md names. It catches an edit made after the last check that breaks the app."""
+    area = "Rules: core flow"
+    sfx = secrets.token_hex(3)
+    tokens = {}
+    for port in PORTS[:3]:
+        s, js = call("POST", "/api/auth/register", port, {"username": f"core_{port}_{sfx}", "password": "password123"})
+        tokens[port] = js.get("token")
+        rule(area, f"sign up on :{port} -> 201 with a token", s == 201 and bool(js.get("token")), f"got {s} {js}")
+    if not tokens.get(PORTS[0]):
+        return
+    s, js = call("POST", "/api/auth/login", PORTS[1], {"username": f"core_{PORTS[0]}_{sfx}", "password": "password123"})
+    rule(area, "log in on another node with the account made on :8000", s == 200 and bool(js.get("token")), f"got {s} {js}")
+    s, js = call("POST", "/api/workspaces", PORTS[0], {"slug": f"core-{sfx}", "name": "Core"}, tokens[PORTS[0]])
+    general = (js.get("general_channel") or {}).get("id")
+    if not rule(area, "create a workspace -> 201 with general_channel", s == 201 and general is not None, f"got {s} {js}"):
+        return
+    s, js = call("POST", f"/api/channels/{general}/messages", PORTS[1], {"body": "core flow"}, tokens[PORTS[0]])
+    mid = (js.get("message") or {}).get("id")
+    rule(area, "post a message on :8001 -> 201 with a message id", s == 201 and mid is not None, f"got {s} {js}")
+    s, js = call("GET", f"/api/channels/{general}/messages", PORTS[2], None, tokens[PORTS[0]])
+    ids = [m.get("id") for m in js.get("messages", []) if isinstance(m, dict)]
+    rule(area, "the message is listed on :8002", s == 200 and mid in ids, f"got {s}, ids {ids[:5]}")
 
 
 def check_cold_boot(rule: Callable[[str, str, bool, str], bool]) -> None:
@@ -215,3 +279,21 @@ def check_cold_boot(rule: Callable[[str, str, bool, str], bool]) -> None:
         boot.poll() is None,
         f"it exited with code {boot.poll()}; start.sh output: {log_tail()!r}",
     )
+    if not missing:
+        check_core(rule)
+
+
+def main() -> None:
+    """The boot gate: only the cold-boot rules, for a submit that the full submit check no longer looks at."""
+
+    def rule(area: str, name: str, ok: bool, detail: str = "") -> bool:
+        if not ok:
+            print(f"WRONG    [{area}] rule: {name} -- {detail}")
+        return ok
+
+    check_cold_boot(rule)
+    print("cold-boot: done")
+
+
+if __name__ == "__main__":
+    main()
