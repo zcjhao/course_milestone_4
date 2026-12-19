@@ -76,6 +76,15 @@ class AgentConfig(BaseModel):
     submit_check_hold_until: float = 0.9
     """A submit is held back by the submit check only while less than this fraction of the time and budget
     is used, up to `submit_check_max_holds` times per run."""
+    boot_gate_max_holds: int = 2
+    """With `submit_check_cold_boot` on, a submit that the full submit check no longer looks at (its holds or
+    the 90% of time or budget are used up) is still held back while `/app/start.sh` cannot start the cluster."""
+    submit_check_contract_probes: bool = False
+    """The submit check also runs `tools/contract_probes.py`: probes for rules of instruction.md that the
+    first-tier probes do not test (event kinds, @channel, read cursor, invitations, file download, IRC 433)."""
+    submit_check_cold_boot: bool = False
+    """The submit check first stops the running cluster and starts it again with `/app/start.sh`, so that a
+    cluster assembled by hand cannot pass for one that the script can start. It stays running."""
     submit_check_timeout_seconds: int = 150
     submit_check_probe_budget_seconds: int = 110
     """The submit check runs outside the 30 s shell limit, so the probes get this long and none is skipped."""
@@ -251,9 +260,8 @@ class DefaultAgent:
             content = msg.get("content")
             if seen <= n_trim and isinstance(content, str) and len(content) > cfg.memory_trim_chars:
                 half = cfg.memory_trim_chars // 2
-                content = (f"{content[:half]}\n[... {len(content) - 2 * half} chars of this old step were trimmed from your "
-                           f"context. Re-read files or re-run commands if you need them; keep what matters in "
-                           f"{cfg.memory_notes_path} ...]\n{content[-half:]}")
+                content = (f"{content[:half]}\n[... {len(content) - 2 * half} chars trimmed; re-run to see them, keep "
+                           f"what matters in {cfg.memory_notes_path} ...]\n{content[-half:]}")
                 msg = msg | {"content": content}
             out.append(msg)
         if out and isinstance(out[-1].get("content"), str):
@@ -296,6 +304,9 @@ class DefaultAgent:
         elif (failing := self._submit_check(actions)) is not None:
             self._check_holds = getattr(self, "_check_holds", 0) + 1
             text = self._submit_check_message(failing)
+        elif failing := self._boot_gate(actions):
+            self._boot_holds = getattr(self, "_boot_holds", 0) + 1
+            text = self._boot_gate_message(failing)
         elif self.config.contract_ledger and any(self._is_ledger_submit(a) for a in actions):
             self._ledger_holds = getattr(self, "_ledger_holds", 0) + 1
             text = self._ledger_hold_message()
@@ -304,25 +315,69 @@ class DefaultAgent:
         outputs = [{"output": text, "returncode": 1, "exception_info": ""}]
         return self.add_messages(*self.model.format_observation_messages(message, outputs, self.get_template_vars()))
 
-    def _submit_check(self, actions: list[dict], count: bool = True) -> list[str] | None:
-        """Submit check: on a submit, run `api-coverage --resilience`; returns its failing lines, or None for no hold."""
+    def _is_submit(self, actions: list[dict]) -> bool:
+        return any("COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" in a.get("command", "") for a in actions)
+
+    def _full_check_due(self, count: bool = True) -> bool:
+        cfg = self.config
+        return (
+            (not count or getattr(self, "_check_holds", 0) < cfg.submit_check_max_holds)
+            and time.time() - self._start_time < cfg.submit_check_hold_until * cfg.memory_time_budget_seconds
+            and (not cfg.cost_limit or self.cost < cfg.submit_check_hold_until * cfg.cost_limit)
+        )
+
+    def _boot_gate(self, actions: list[dict]) -> list[str] | None:
+        """For a submit the full check skips: the cold-boot rules only. Returns the failing lines, or None."""
         cfg = self.config
         if not (
             cfg.submit_check
-            and any("COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT" in a.get("command", "") for a in actions)
-            and (not count or getattr(self, "_check_holds", 0) < cfg.submit_check_max_holds)
-            and time.time() - self._start_time < cfg.submit_check_hold_until * cfg.memory_time_budget_seconds
-            and (not cfg.cost_limit or self.cost < cfg.submit_check_hold_until * cfg.cost_limit)
+            and cfg.submit_check_cold_boot
+            and self._is_submit(actions)
+            and not self._full_check_due()
+            and getattr(self, "_boot_holds", 0) < cfg.boot_gate_max_holds
         ):
             return None
         try:
             out = subprocess.run(
-                [sys.executable, "-m", "minisweagent.tools.api_coverage", "--resilience"],
-                capture_output=True, text=True, timeout=cfg.submit_check_timeout_seconds,
+                [sys.executable, "-m", "minisweagent.tools.cold_boot"], capture_output=True, text=True, timeout=90
+            ).stdout
+        except subprocess.TimeoutExpired:
+            return ["DOWN     the cold-boot check did not finish in 90s"]
+        except OSError:
+            return None
+        failing = [line for line in out.splitlines() if line.startswith(("WRONG", "DOWN"))]
+        if "cold-boot: done" not in out.splitlines():
+            failing = ["DOWN     the cold-boot check stopped without a report"]
+        self.messages[-1].setdefault("extra", {})["boot_gate"] = {"failing": len(failing)}
+        print(f"[boot-gate] {len(failing)} failing", flush=True)
+        return failing or None
+
+    def _boot_gate_message(self, failing: list[str]) -> str:
+        return (
+            f"Submission held back by the boot gate ({self._boot_holds} of {self.config.boot_gate_max_holds}). Nothing was "
+            "submitted. The harness stopped your cluster and started it with `/app/start.sh` alone, which is all the "
+            "grader does, and it did not come up or did not pass the basic flow (sign up, log in, post, read across "
+            "nodes):\n" + "\n".join(failing) + "\nFix only this: make `/app/start.sh` start the three nodes, Redis and "
+            "the IRC gateway from a stopped state and make the basic flow work on a fresh start (check your last edits "
+            "and that the server files still have their startup code), then submit again."
+        )
+
+    def _submit_check(self, actions: list[dict], count: bool = True) -> list[str] | None:
+        """Submit check: on a submit, run `api-coverage --resilience`; returns its failing lines, or None for no hold."""
+        cfg = self.config
+        if not (cfg.submit_check and self._is_submit(actions) and self._full_check_due(count)):
+            return None
+        timeout = cfg.submit_check_timeout_seconds + (30 if cfg.submit_check_cold_boot else 0)  # time to restart
+        try:
+            out = subprocess.run(
+                [sys.executable, "-m", "minisweagent.tools.api_coverage", "--resilience"]
+                + (["--cold-boot"] if cfg.submit_check_cold_boot else [])
+                + (["--contract"] if cfg.submit_check_contract_probes else []),
+                capture_output=True, text=True, timeout=timeout,
                 env=os.environ | {"MSWEA_API_COVERAGE": "1", "MSWEA_API_COVERAGE_BUDGET": str(cfg.submit_check_probe_budget_seconds)},
             ).stdout
         except subprocess.TimeoutExpired:
-            return [f"DOWN     api-coverage --resilience did not finish in {cfg.submit_check_timeout_seconds}s (the cluster hangs)"]
+            return [f"DOWN     api-coverage --resilience did not finish in {timeout}s (the cluster hangs)"]
         except OSError:
             return None
         failing = [line for line in out.splitlines() if line.split(" ", 1)[0] in ("DOWN", "ERROR", "MISSING", "WRONG", "SKIPPED")]
@@ -335,12 +390,18 @@ class DefaultAgent:
 
     def _submit_check_list(self, failing: list[str]) -> str:
         shown = "\n".join(failing[:60]) + (f"\n[... {len(failing) - 60} more]" if len(failing) > 60 else "")
+        cfg = self.config
         rerun = (
             "re-run `api-coverage --resilience` yourself until it is clean"
             if self.config.api_coverage_tool
             else "test each fix with your own requests (the probe command is not available to you; it runs again when you submit)"
         )
-        return (
+        restarted = (
+            "The harness stopped your cluster and started it again with `/app/start.sh`; that one is still running. "
+            if cfg.submit_check_cold_boot
+            else ""
+        )
+        return restarted + (
             f"Submit check: the harness probed your running cluster (every route of the contract, about 35 behaviour "
             f"rules, the access rules for private channels, DMs, invite_only workspaces and deleted messages, a burst of "
             f"concurrent posts, and a SIGKILL of the process on :8001 and of `redis-server`) and {len(failing)} probes fail. "
@@ -367,16 +428,36 @@ class DefaultAgent:
         r"|\bps\b[^\n]*\|[^\n]*\b(xargs[^\n|]*\bkill|kill)\b"
     )
 
+    @staticmethod
+    def own_pids() -> set[int]:
+        """This process and its ancestors: the agent and the shell that launched it."""
+        pids, pid = {os.getpid()}, os.getppid()
+        while pid > 1 and pid not in pids:
+            pids.add(pid)
+            try:
+                pid = int(Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                break
+        return pids
+
+    def _kills_own_process(self, command: str) -> bool:
+        """A `kill` command that spells out the agent's own PID, e.g. one copied from a `/proc` or `ps` listing."""
+        if not re.search(r"\bkill\b", command):
+            return False
+        return bool(self.own_pids() & {int(n) for n in re.findall(r"(?<![\w.:-])\d+(?![\w.:-])", command)})
+
     def guard_kill(self, message: dict) -> list[dict] | None:
-        """Kill guard: a command that picks its targets by name is not executed; returns the observation if refused."""
+        """Kill guard: a command that picks its targets by name, or names the agent's own PID, is not executed."""
         if not self.config.kill_guard:
             return None
         actions = message.get("extra", {}).get("actions", [])
-        if not any(self.KILL_BY_NAME.search(a.get("command", "")) for a in actions):
+        commands = [a.get("command", "") for a in actions]
+        by_name = any(self.KILL_BY_NAME.search(c) for c in commands)
+        if not by_name and not any(self._kills_own_process(c) for c in commands):
             return None
         self._kill_refusals = getattr(self, "_kill_refusals", 0) + 1
         self.messages[-1].setdefault("extra", {})["kill_guard"] = self._kill_refusals
-        print(f"[kill-guard] refused a kill-by-name command ({self._kill_refusals})", flush=True)
+        print(f"[kill-guard] refused a {'kill-by-name' if by_name else 'self-kill'} command ({self._kill_refusals})", flush=True)
         text = (
             "Command not executed (kill guard): it selects processes to kill by name (`pkill`, `killall`, `pgrep`, `pidof` or "
             "`ps` piped into `kill`). Your own agent process carries the whole task text in its command line, so a name match "
@@ -384,6 +465,12 @@ class DefaultAgent:
             "process (`echo $! > /tmp/x.pid`, then `kill $(cat /tmp/x.pid)`), or the PID that owns a port "
             "(`ss -ltnp 'sport = :8001'` shows `pid=N`, then `kill N`). Re-issue the rest of your command without the name-based kill."
         )
+        if not by_name:
+            text = (
+                f"Command not executed (kill guard): it would kill your own agent process (PIDs {sorted(self.own_pids())}) "
+                "and end the run. Those processes carry the task text, including `/app/start.sh`, in their command line, so "
+                "a search through `/proc` or `ps` lists them. Kill only PIDs you saved or PIDs that own a port."
+            )
         outputs = [{"output": text, "returncode": 1, "exception_info": ""}]
         return self.add_messages(*self.model.format_observation_messages(message, outputs, self.get_template_vars()))
 
