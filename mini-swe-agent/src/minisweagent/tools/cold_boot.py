@@ -212,6 +212,19 @@ def check_core(rule: Callable[[str, str, bool, str], bool]) -> None:
     Only behaviour that instruction.md names. It catches an edit made after the last check that breaks the app."""
     area = "Rules: core flow"
     sfx = secrets.token_hex(3)
+    # First requests on a cold cluster, as a grader sends them: sign up on one node, repeat the same sign-up on another
+    # node (instruction.md: duplicate username -> 409), then log in on every node. An error path that keeps a database
+    # transaction open blocks every later write, so the log-ins show it.
+    first = f"core_first_{sfx}"
+    s, js = call("POST", "/api/auth/register", PORTS[0], {"username": first, "password": "password123"})
+    if s == 201:
+        d, _ = call("POST", "/api/auth/register", PORTS[1], {"username": first, "password": "password123"})
+        rule(area, "the same sign-up repeated on :8001 -> 409", d == 409, f"got {d}")
+        for port in (PORTS[2], PORTS[1], PORTS[0]):
+            s2, js2 = call("POST", "/api/auth/login", port, {"username": first, "password": "password123"})
+            rule(area, f"log in on :{port} right after the 409 -> 200 with a token", s2 == 200 and bool(js2.get("token")),
+                 f"got {s2} {js2} (a write blocked after an error response: check that every error path rolls back or "
+                 f"closes its database transaction)")
     tokens = {}
     for port in PORTS[:3]:
         s, js = call("POST", "/api/auth/register", port, {"username": f"core_{port}_{sfx}", "password": "password123"})
