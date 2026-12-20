@@ -126,6 +126,25 @@ def check_topic_and_file(ac, ch, to, tg, tm):
                 f"{h.get('content-disposition')!r} (want filename probe.png), body {text[:30]!r} (want PNGDATA)")
 
 
+def check_role_stored(ac, slug, general, to, sfx):
+    """A role change must be stored: the owner promotes a member to admin (instruction.md: roles), the member list shows
+    the new role, and the new admin can create a private channel (private-channel creation is admin-or-owner)."""
+    s, js, _ = ac.st("POST", "/api/auth/register", {"username": f"ct_r_{sfx}", "password": "password123"})
+    tr, rid = js.get("token"), (js.get("user") or {}).get("id")
+    if not tr:
+        ac.skip("Rules: roles stored", "all", "register failed")
+        return
+    ac.st("POST", f"/api/channels/{general}/join", None, tr)
+    s, js, d = ac.st("PATCH", f"/api/workspaces/{slug}/members/{rid}", {"role": "admin"}, to)
+    ac.rule("Rules: roles stored", "owner promotes a member to admin -> 200", s == 200, d)
+    s, js, d = ac.st("GET", f"/api/workspaces/{slug}/members", None, to)
+    role = next((m.get("role") for m in (js.get("members") or []) if m.get("user_id") == rid), None)
+    ac.rule("Rules: roles stored", "the member list shows the new role after the 200", role == "admin",
+            f"role listed as {role!r} (a 200 that is not stored: check that the route writes the role and commits)")
+    s, js, d = ac.st("POST", f"/api/workspaces/{slug}/channels", {"name": f"adm-{sfx}", "is_private": True}, tr)
+    ac.rule("Rules: roles stored", "the new admin creates a private channel -> 201", s == 201, f"got {s} {d}")
+
+
 def check_irc_nick(ac, token):
     def read(s, secs):
         data, until = "", time.time() + secs
@@ -183,7 +202,7 @@ def run(ac, live):
         ac.st("POST", f"/api/channels/{ch}/join", None, tm)
     for fn, args in ((check_events, (ac, general, mid, to, oid)), (check_mentions_and_read, (ac, general, to, tm, tg, oid, mid_, gid, sfx)),
                      (check_invitations, (ac, slug, to, tg, tx, xid)), (check_topic_and_file, (ac, ch, to, tg, tm)),
-                     (check_irc_nick, (ac, to))):
+                     (check_role_stored, (ac, slug, general, to, sfx)), (check_irc_nick, (ac, to))):
         try:
             if all(a is not None for a in args):
                 fn(*args)
