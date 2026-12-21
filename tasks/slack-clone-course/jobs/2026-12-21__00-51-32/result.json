@@ -1,0 +1,33 @@
+{
+    "id": "9429f894-c4dd-4326-99be-c5f0f40100b6",
+    "started_at": "2026-12-21T00:51:32.966302",
+    "updated_at": "2026-12-21T01:08:43.692533",
+    "finished_at": "2026-12-21T01:08:43.692533",
+    "n_total_trials": 1,
+    "stats": {
+        "n_completed_trials": 1,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "evals": {
+            "mini-swe-agent-local__converse/arn:aws:bedrock:us-east-1:635930436939:application-inference-profile/5pz7zgpffjov__adhoc": {
+                "n_trials": 0,
+                "n_errors": 0,
+                "metrics": [
+                    {
+                        "mean": 0.0
+                    }
+                ],
+                "pass_at_k": {},
+                "reward_stats": {},
+                "exception_stats": {}
+            }
+        },
+        "n_input_tokens": 6595937,
+        "n_cache_tokens": 8787,
+        "n_output_tokens": 94816,
+        "cost_usd": 3.0272985599999993
+    }
+}

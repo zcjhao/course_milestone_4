@@ -61,13 +61,22 @@ def http(method: str, path: str, body=None, token: str | None = None, port: int 
         req.add_header("Content-Type", ctype)
     if token:
         req.add_header("Authorization", f"Bearer {token}")
-    try:
-        with urllib.request.urlopen(req, timeout=3) as r:
-            status, headers, text = r.status, dict(r.headers), r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        status, headers, text = e.code, dict(e.headers or {}), e.read().decode("utf-8", "replace")
-    except Exception as e:  # connection refused, timeout, reset
-        return 0, None, {}, f"{type(e).__name__}: {e}"
+    # A request that is safe to repeat (a GET, or a login) gets one more try after a timeout, so that a node that
+    # is still busy right after a restart is not reported as down.
+    tries = 2 if method == "GET" or path.endswith("/auth/login") else 1
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=3) as r:
+                status, headers, text = r.status, dict(r.headers), r.read().decode("utf-8", "replace")
+            break
+        except urllib.error.HTTPError as e:
+            status, headers, text = e.code, dict(e.headers or {}), e.read().decode("utf-8", "replace")
+            break
+        except Exception as e:  # connection refused, timeout, reset
+            if attempt + 1 < tries and "timed out" in str(e) and time.time() < DEADLINE - 4:
+                continue
+            retried = " (tried twice)" if attempt else ""
+            return 0, None, {}, f"{type(e).__name__}: {e}{retried}"
     try:
         parsed = json.loads(text)
     except ValueError:
@@ -878,6 +887,13 @@ def main():
             record(name, "DOWN", f"{name} probes", f"stopped early: {type(e).__name__}: {e} (the app closed or reset a connection)")
             return None
 
+    if "--cold-boot" in sys.argv:
+        from minisweagent.tools.cold_boot import check_cold_boot
+
+        global DEADLINE
+        booting = time.time()
+        guarded("Rules: cold boot", check_cold_boot, rule)
+        DEADLINE += time.time() - booting  # the restart does not eat into the probes' time
     if guarded("Cluster", check_cluster):
         ctx = guarded("API", check_api)
         if isinstance(ctx, tuple):
@@ -891,6 +907,10 @@ def main():
         if live:
             guarded("Rules: live", check_live, *live)
             guarded("Rules: stability", check_stability, live[0], live[1])
+        if "--contract" in sys.argv:
+            from minisweagent.tools.contract_probes import run as run_contract
+
+            guarded("Rules: contract", run_contract, sys.modules[__name__], live)
         if "--resilience" in sys.argv:
             guarded("Rules: resilience", check_resilience)
     else:
@@ -909,9 +929,16 @@ def main():
     okr = sum(r[2].startswith("rule: ") and r[1] == "OK" for r in results)
     print(f"routes: {counts['OK'] - okr}/{len(results) - nr} OK | behaviour rules: {okr}/{nr} OK")
     print("by area: " + ", ".join(f"{a} {ok}/{n}" for a, (ok, n) in areas.items()))
+    # Probes that only timed out are summed up in one line, so that they do not push the rule lines out of view.
+    slow = [r for r in results if r[1] == "DOWN" and "timed out" in r[3]]
+    if slow:
+        names = "; ".join(f"{a}: {n}" for a, _, n, _ in slow[:4]) + (" ..." if len(slow) > 4 else "")
+        print(f"DOWN     [timeouts] {len(slow)} probes got no answer within 3 s ({names}). "
+              + ("The cluster was restarted just before the probes, so first requests can be slow; " if "--cold-boot" in sys.argv else "")
+              + "Check the server log (for example `database is locked`) before changing timeouts, and read the WRONG rule lines below too.")
     for verdict in order + (["OK"] if show_all else []):
         for area, v, name, detail in results:
-            if v == verdict:
+            if v == verdict and (area, v, name, detail) not in slow:
                 print(f"{v:<8} [{area}] {name}" + (f" -- {detail}" if detail else ""))
     if all(v == "OK" for _, v, _, _ in results):
         print("Every probe passed. The probes sample the contract (one request per route, one per key rule); "

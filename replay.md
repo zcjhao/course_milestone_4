@@ -8,11 +8,15 @@ tests. Keep every change inside the repo.
 
 - **Files changed or added:**
   - `mini-swe-agent/src/minisweagent/agents/default.py`: working memory (notes file, budget meter,
-    context trimming, early-submit hold), submit check, kill guard, contract ledger hooks (off).
+    context trimming, early-submit hold), submit check with its cold boot and boot gate, kill guard
+    (kill by name or of the agent's own PIDs), contract ledger hooks (off).
   - `mini-swe-agent/src/minisweagent/agents/interactive.py`: applies the submit holds and the kill
     guard to the agent class the harness uses.
   - `mini-swe-agent/src/minisweagent/tools/api_coverage.py` and `tools/__init__.py`: the probes the
-    submit check runs (routes, behaviour rules, access rules, stability, `--resilience`).
+    submit check runs (routes, behaviour rules, access rules, stability, `--resilience`, `--cold-boot`).
+  - `mini-swe-agent/src/minisweagent/tools/cold_boot.py`: stops the cluster, starts it with `/app/start.sh`
+    alone and runs the core flow (used by `--cold-boot` and by the boot gate).
+  - `mini-swe-agent/src/minisweagent/tools/contract_probes.py`: extra contract probes (off in the final setup).
   - `mini-swe-agent/src/minisweagent/tools/contract_ledger.py`, `mini-swe-agent/tests/tools/`: the
     contract ledger and its tests (off in the final setup).
   - `mini-swe-agent/src/minisweagent/models/litellm_model.py`: loads `litellm.cost_calculator`
@@ -23,7 +27,7 @@ tests. Keep every change inside the repo.
     `{% if %}` blocks) and the flags in the `agent:` section. The two files have the same `agent:`
     section. The final setup's flags are already set:
     `api_coverage_tool: false`, `memory: true`, `contract_ledger: false`, `submit_check: true`,
-    `kill_guard: true`.
+    `submit_check_cold_boot: true`, `submit_check_contract_probes: false`, `kill_guard: true`.
   - `tasks/slack-clone-course/course-staff-files/final_task/environment/milestone-specs/milestone-4-specs/README.md`:
     the only file in `/spec`. It says there are no specs and that `/spec` must not be edited.
 - **Setup steps:**

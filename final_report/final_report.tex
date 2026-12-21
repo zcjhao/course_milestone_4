@@ -56,9 +56,9 @@ check that the harness runs itself. The best combination, memory plus submit che
 244 with no specs. Following the presentation feedback we read the trajectories to explain why
 stacked improvements vary so much between runs: the tool and the ledger give opposite signals, the
 agent always believes the tool, and the tool replaces the agent's own testing. We then extended the
-submit check with access-rule and stability probes and added a guard against the agent killing
-itself. In our Milestone 4 runs the changed agent did not beat the Milestone 3 final setup (best new run 156 of 244, against 165), and the final setting itself scored low (92 and 27). These runs had about half the effective budget: the course's Bedrock route, which we used after our OpenAI key expired, charges each prompt token twice against the \$3 cap. One final run also passed our submit check with a \code{start.sh} that cannot start the cluster from a cold boot. Finally we red teamed every app version with 21 planted secrets and 30
-attack scripts. Most apps leak between 10 and 19 of the secrets, including a Milestone 2 app that passes 241 of 244 functional checks. Two apps built with the new access-rule probes leaked at most two channel topics.
+submit check with access-rule and stability probes and a cold boot of \code{start.sh}, and added a guard
+against the agent killing itself. With the final agent, whose submit check also boots \code{start.sh} cold, the All improvements setting passes 164 and 160 of 244 (the Milestone 3 final setup passed 156 and 165), and Milestone 2 specs with the improvements pass 214 and 173. These runs had about half the effective budget: the course's Bedrock route, which we used after our OpenAI key expired, charges each prompt token twice against the \$3 cap. Finally we red teamed every app version with 21 planted secrets and 30
+attack scripts. Most earlier apps leak between 10 and 19 of the secrets, including a Milestone 2 app that passes 241 of 244 functional checks. The four final-agent apps that reached their submit leak at most 3 of 21, and two of them, one of each final setting run, leak none.
 \end{abstract}
 
 % ---------------------------------------------------------------------
@@ -260,6 +260,7 @@ separately from \code{instruction.md}.
 
 % ---- Performance across versions -----------------------------------
 \subsection{Performance across versions}
+\label{sec:versions}
 
 Figure~\ref{fig:m3} shows the Milestone 3 settings, all with an empty \code{/spec}. Memory is the
 one improvement that helps clearly on its own (150.5 against 62). The tool alone does not (61.5),
@@ -276,7 +277,7 @@ this pattern.
 
 Table~\ref{tab:versionperf} gives the versions asked for in Milestone 4. ``Improvements'' is the
 final agent setup: memory, the submit check with the probes added after the feedback, and the kill
-guard (Section~\ref{sec:feedback}). Milestone 2 is our full spec for components A to E with its
+guard, with the cold-boot check (Section~\ref{sec:feedback}). Milestone 2 is our full spec for components A to E with its
 checks in \code{/spec}.
 
 \begin{table}[H]
@@ -287,14 +288,19 @@ checks in \code{/spec}.
     Version & Check results (of 244) & Cost (\$) & Notes \\
     \midrule
     Baseline & 54 / 70 & 0.09 / 0.08 & empty \code{/spec}; both runs stop after about 2 minutes; the WebSocket rejects valid tokens \\
-    Baseline + improvements & 95 / 148 & 2.99 / 2.20 & empty \code{/spec}; run 1 was held 4 times and then submitted at the budget limit with an app that stops answering under back-to-back requests (C and D fail at setup); run 2 used all 50 minutes \\
+    Baseline + improvements & 109 / 141 & 3.03 / 2.71 & empty \code{/spec}; run 1 was held once and then hit the \$3 cap; run 2 was held 3 times, once because \code{start.sh} started nothing from a cold boot, and then submitted \\
     Milestone 2 only & 241 / 202 & 2.28 / 3.02 & Milestone 2 specs and checks (Milestone 2 runs on the OpenAI route); run 2 hit the \$3 cap before submitting \\
-    Milestone 2 + improvements & 114 / 156 & 3.00 / 3.00 & both runs hit the \$3 cap before submitting; run 1 never built edit, delete, search or invitations \\
-    All improvements (final setup) & no app / 92 / 27 & 2.84 / 3.01 / 2.35 & \code{/spec} holds the Milestone 3 README only; three runs, because the harness lost run 1's app (the archive of \code{/app} failed while the app was still writing its database); run 2 hit the \$3 cap with an app that stops answering under back-to-back requests; run 3 passed the submit check, but its \code{start.sh} starts only node 0 from a cold boot \\
+    Milestone 2 + improvements & 214 / 173 & 3.02 / 2.60 & run 1 hit the \$3 cap before it submitted; run 2 submitted with 2 probes still failing \\
+    All improvements (final setup) & 164 / 160 & 2.56 / 2.71 & \code{/spec} holds the Milestone 3 README only; run 1 submitted with 0 failing probes; run 2 submitted after 90\% of the budget, when the full check no longer holds \\
     Milestone 3 final setup & 156 / 165 & 1.06 / 1.66 & for reference: memory + submit check before the feedback changes, OpenAI route \\
+    \midrule
+    \multicolumn{4}{l}{\textit{First version of the improvements, without the cold-boot check}} \\
+    Baseline + improvements & 95 / 148 & 2.99 / 2.20 & run 1 submitted at the budget limit with an app that hangs under back-to-back requests \\
+    Milestone 2 + improvements & 114 / 156 & 3.00 / 3.00 & both runs hit the \$3 cap before submitting \\
+    All improvements & no app / 92 / 27 & 2.84 / 3.01 / 2.35 & run 1's app was lost by the harness (the archive of \code{/app} failed while the app was still writing its database); run 2 hit the \$3 cap; run 3 passed the submit check, but its \code{start.sh} starts only node 0 from a cold boot \\
     \bottomrule
   \end{tabularx}
-  \caption{Check results per version (run 1 / run 2, and run 3 for All improvements).}
+  \caption{Check results per version (run 1 / run 2, and run 3 for the first All improvements). The upper part is the final agent; the lower part is the first version of the improvements, before the cold-boot check.}
   \label{tab:versionperf}
 \end{table}
 
@@ -304,40 +310,43 @@ agent container does not charge the two routes alike. Both configurations list \
 input tokens and \$1.32 per million output tokens, and the Milestone 3 OpenAI runs match that exactly
 (for example 7.04M input tokens and 82k output tokens for \$1.66). Bedrock reports every prompt token
 a second time as a cache write, and the meter adds those on top, so the new runs were charged about
-\$0.44 per million input tokens. The same \$3 therefore bought about half the tokens: Baseline +
-improvements run 1 had spent \$2.03 after 10 minutes. Four of the seven new runs ended at the cap,
-three of them before they could submit. This also weakens the submit check, which stops holding a
-submit once 90\% of the budget is used. We did not change the prices in the configuration, because
-the budget may only change when the feedback asks for it. One more cost problem matters for the replay. A fresh install today pulls a
-newer litellm that no longer loads its cost calculator, so the agent recorded a cost of \$0 and the
-cap was off. The final code loads it explicitly (one line in \code{models/litellm\_model.py}).
+\$0.44 per million input tokens. The same \$3 therefore bought about half the tokens. Two of the six
+final runs ended at the cap before they submitted. This also weakens the submit check, which stops
+holding a submit once 90\% of the budget is used. We did not change the prices in the configuration,
+because the budget may only change when the feedback asks for it. One more cost problem matters for
+the replay. A fresh install today pulls a newer litellm that no longer loads its cost calculator, so
+the agent recorded a cost of \$0 and the cap was off. The final code loads it explicitly (one line in
+\code{models/litellm\_model.py}).
 
 \paragraph{What each layer did.} With that caveat:
 \begin{itemize}[nosep]
-  \item \textbf{Improvements on an empty \code{/spec}} still beat the baseline by far (95 and 148
+  \item \textbf{Improvements on an empty \code{/spec}} more than double the baseline (109 and 141
   against 54 and 70). They are below the Milestone 3 final setup (156 and 165), which ran at the full
   budget.
   \item \textbf{Milestone 2 specs} remain the strongest single layer (241 and 202).
-  \item \textbf{Improvements on top of Milestone 2 specs} scored lower (114 and 156), but both runs
-  hit the cap before submitting. The specs and their checks are long, and the agent reads and runs
-  them often. At the Bedrock rate, Milestone 2 only run 1 (\$2.28 at OpenAI prices) would have
-  cost about \$4.5, which is over the cap. So the combination was tested at a budget the specs alone
-  never had to fit.
-  \item \textbf{All improvements}, the final setup, has three runs. The harness lost run 1's app while
-  it collected it: the agent leaves the cluster running for the submit check, and the archive of
-  \code{/app} failed because the app was still writing its database. Run 2 (92) hit the cap with a
-  cluster that stops answering under back-to-back requests. Run 3 (27) is the most instructive. Its
-  final submit passed the check with 0 failing probes, yet the saved app fails almost everything,
-  because its \code{start.sh} starts only node 0 from a cold boot. It launches each node as
-  \code{p0=\$(launch\_node 0 8000)}, where the function runs \code{python3 app.py \& echo \$!}: the
-  background server keeps the command substitution's output open, so the script waits forever and
-  never starts nodes 1 and 2, Redis or IRC. In the agent's container the cluster was already running
-  from earlier launches, so the check probed a cluster the saved \code{start.sh} could not recreate.
+  \item \textbf{Improvements on top of Milestone 2 specs} (214 and 173) come close to the specs alone,
+  although run 1 hit the cap before it could submit. The specs and their checks are long, and the
+  agent reads and runs them often: at the Bedrock rate, Milestone 2 only run 1 (\$2.28 at OpenAI
+  prices) would have cost about \$4.5, which is over the cap.
+  \item \textbf{All improvements}, the final setup, passes 164 and 160, level with the Milestone 3
+  final setup (156 and 165) at half the effective budget. Both runs submitted, both apps start from a
+  cold boot, and they leak 0 and 3 of 21 secrets against 14 and 15 (Section~\ref{sec:redteam}).
 \end{itemize}
-The most common functional fault in the new apps is the one the stability probe looks for: a server
-that hangs when requests arrive back to back, often because old supervisors keep running next to
-the new one. The probe found it in every affected run, but finding it late in a half-size budget
-was not enough to fix it.
+
+\paragraph{The first version.} We first ran the improvements without the cold-boot check
+(lower part of Table~\ref{tab:versionperf}). Those runs scored lower, and the All improvements runs
+showed why the check was needed. The harness lost run 1's app while it collected it, because the
+agent had left the cluster running and the archive of \code{/app} failed while the app was still
+writing its database. Run 2 (92) hit the cap with a cluster that hangs under back-to-back requests.
+Run 3 (27) passed the submit check with 0 failing probes, yet its \code{start.sh} starts only node 0
+from a cold boot. It launches each node as \code{p0=\$(launch\_node 0 8000)}, where the function runs
+\code{python3 app.py \& echo \$!}: the background server keeps the command substitution's output open,
+so the script waits forever. In the agent's container the cluster was already running from earlier
+launches, so the check probed a cluster the saved \code{start.sh} could not recreate. Run on the six
+saved apps of the first version, the cold-boot check flags five of them, including run 3. Between the
+two versions we also fixed a false positive of the kill guard and made the probes retry a request that
+timed out once, so we do not credit the whole gain to the cold-boot check; with two runs per setting,
+the no-spec setting (125 against 122 on average) did not change.
 
 % ---------------------------------------------------------------------
 \section{Milestone 3 Improvements Based on Presentation Feedback}
@@ -366,7 +375,7 @@ every step of the Milestone 3 runs, and then changed the agent based on what we 
     it gave no verdict at all, and the agent blamed stale processes and submitted.
   \end{itemize}
   So the spread is not noise. Two checkers that disagree leave the agent to pick one, and a checker
-  that goes silent on a broken app is read as no news. We made three changes:
+  that goes silent on a broken app is read as no news. We made four changes:
   \begin{enumerate}[nosep]
     \item \textbf{One checker, run by the harness.} The final setup keeps the submit check as the
     only checker. The tool as a command and the ledger stay off.
@@ -378,13 +387,23 @@ every step of the Milestone 3 runs, and then changed the agent based on what we 
     nodes and requires every one to return \code{201}, checks health afterwards, and checks that
     exactly one \code{/app/start.sh} is running. This is the fault of run 2, and of the tool-only
     run that hung under back-to-back requests.
+    \item \textbf{A cold boot before the probes.} Both checkers probed whatever cluster was running,
+    and the agent often assembles one by hand over many launches. The trajectories show it keeps
+    editing after its last real verification. The submit check now first stops the agent's cluster,
+    starts it again with \code{/app/start.sh} alone, as the grader does, requires ports 8000 to 8002,
+    6667 and 6379 to answer, and runs a core flow: sign up, a duplicate sign-up that must return 409
+    after which writes still work, log in on the other nodes, create a workspace, and post and read
+    across nodes. Because the full check stops holding after 90\% of the budget, a \textbf{boot gate}
+    still holds a late submit, up to two more times, while \code{start.sh} alone cannot start the
+    cluster. Seoyoon built this check after the first version of our runs
+    (Section~\ref{sec:versions}); in the final runs the cold-boot check held one submit (Baseline + improvements run 2, where \code{start.sh} started nothing from a stopped state), and the agent fixed the script before it submitted. The boot gate ran on three late submits and passed all of them. All six final apps pass our 4 boot checks.
   \end{enumerate}
   A second cause of a bad run was not a checker at all. In one final-setup run of Milestone 3 the
   agent ran \code{kill -9} on every process matching \code{/app/start.sh}. Its own process carries
   the task text in its command line, so it killed itself and never submitted. We added a
   \textbf{kill guard}: the harness refuses commands that pick processes to kill by name
   (\code{pkill}, \code{killall}, \code{pgrep} or \code{ps} piped into \code{kill}) and tells the
-  agent to kill by a saved PID or by the PID that owns a port. In the new runs the guard refused one command (Baseline + improvements, run 2). It was a false positive: \code{pgrep -P 516} lists the children of a PID and does not match by name. The agent re-ran the command without that part and went on. No run killed its own process. The stability probe found the most common functional fault at submit time: in Baseline + improvements run 1 the first check reported 34 failing probes, and the agent found 16 old supervisors competing for the same ports. It fixed part of it, but the budget ran out two holds later (see the next paragraphs on cost).
+  agent to kill by a saved PID or by the PID that owns a port. The guard also refuses a \code{kill} whose arguments name the agent's own PID or one of its parents, for example a PID copied from a \code{/proc} listing; it looks only at the numbers passed to \code{kill}, so a status code such as 404 in the same command is not a match. In the final runs it refused nothing, and no run killed its own process. In the first version it refused one command, a false positive (\code{pgrep -P 516} lists the children of a PID and does not match by name); the agent re-ran the command without that part.
 \end{description}
 
 \subsection*{Feedback 2}
@@ -455,7 +474,7 @@ every step of the Milestone 3 runs, and then changed the agent based on what we 
     \code{resume} of a channel the caller is not in. The Milestone 3 final app passes all 116 old
     probes and fails 20 of the new ones, so these rules were not being built.
   \end{enumerate}
-  The access probes changed what the agent built when it had budget left to act on them. Baseline + improvements run 2 leaked only two channel topics, through a write route (Section~\ref{sec:redteam}), and All improvements run 3 leaked nothing; no earlier app came close. Run 1 of Baseline + improvements still leaked 11 secrets. Its last check listed 16 failing probes, six of them access rules (reactions, file metadata, a third user in a DM, WebSocket replay), and it had no budget left to fix them.
+  The access probes changed what the agent built when it had budget left to act on them. The four final-agent runs that reached their submit leak 0, 0, 2 and 3 of 21 secrets (Section~\ref{sec:redteam}); no app before the feedback leaked fewer than 10. The two runs that hit the cap first still leak 13 and 9.
 \end{description}
 
 \begin{table}[H]
@@ -571,7 +590,7 @@ come from the access rules in \code{instruction.md} (every route that returns me
 channel data is a way in), from the faults we saw in our own apps and transcripts, and from common
 web weaknesses (IDOR, missing authentication, token forgery, SQL injection, path traversal, mass
 assignment). We ran each script against our apps and read the responses to check that it reaches
-the code path it is meant to test. Attacks 29 and 30 were added after our first results, from routes Seoyoon found that check a role but not membership; all 12 apps were then attacked again with the full set of 30. No automated scanner was used.
+the code path it is meant to test. Attacks 29 and 30 were added after our first results, from routes Seoyoon found that check a role but not membership; all apps were attacked with the full set of 30. No automated scanner was used.
 
 \subsection{Results}
 
@@ -586,11 +605,16 @@ We attacked every app version with the same secrets and the same scripts
     Version & Leaks & Which secrets leaked \\
     \midrule
     Baseline & 10/16, 10/16 & private channel messages, replies, pins and topic; the DM; the archived private channel; everything in the invite-only workspace \\
-    Baseline + improvements & 11/21, 2/21 & run 1: private channel, DM, archived channel, invite-only workspace, a file name; run 2: two channel topics \\
+    Baseline + improvements & 13/19, 0/21 & run 1: the private channel, the DM and its file, the archived channel and the invite-only workspace; run 2: nothing \\
     Milestone 2 only & 11/21, 18/20 & run 1: files by id, the invite-only workspace, deleted and edited public text over WebSocket replay; run 2: almost everything \\
+    Milestone 2 + improvements & 9/21, 2/21 & run 1: files by id, deleted and edited public text and two topics; run 2: the old text of an edited public message and the invite-only workspace's topic \\
+    All improvements & 0/21, 3/21 & run 1: nothing; run 2: the DM message and two topics \\
+    Milestone 3 final setup & 14/21, 15/21 & private channel, DM, invite-only workspace, and files (run 1) or deleted text (run 2) \\
+    \midrule
+    \multicolumn{3}{l}{\textit{First version of the improvements}} \\
+    Baseline + improvements & 11/21, 2/21 & run 1: private channel, DM, archived channel, invite-only workspace, a file name; run 2: two channel topics \\
     Milestone 2 + improvements & 19/15, 5/14 & run 1: almost everything (edit and delete were never built, so its ``deleted'' secrets were never deleted); run 2: deleted and edited public text and two channel topics \\
     All improvements & --, 13/18, 0/18 & run 1: no app (lost by the harness); run 2: private channel, archived channel, files by id, two topics and the invite-only workspace; run 3: nothing (only node 0 runs, which serves the whole API) \\
-    Milestone 3 final setup & 14/21, 15/21 & private channel, DM, invite-only workspace, and files (run 1) or deleted text (run 2) \\
     \bottomrule
   \end{tabularx}
   \caption{Secrets leaked per version (leaked / planted on that app).}
@@ -601,7 +625,7 @@ We attacked every app version with the same secrets and the same scripts
   \centering
   \includegraphics[width=0.9\linewidth]{redteam_matrix.png}
   \caption{Which secret leaked on which app. The numbers on top are distinct secrets leaked over secrets planted on that app, as
-  \code{run\_all.sh} reports them. A secret can leak although planting it failed part-way (for example a file uploaded to a DM
+  \code{run\_all.sh} reports them. The six columns right of the line are the first version of the improvements (v1). A secret can leak although planting it failed part-way (for example a file uploaded to a DM
   whose message post failed).}
   \label{fig:rtmatrix}
 \end{figure}
@@ -622,22 +646,23 @@ those secrets could not be planted or reached. The Milestone 3 final setup built
 contract, and each new feature brought a new way in, with no refusal rules in its probes.
 
 \paragraph{The access probes helped when the agent could act on them.} After the feedback we added
-25 access-rule probes to the submit check (Section~\ref{sec:feedback}). Three of the new apps leak
-little. All improvements run 3 keeps every secret it holds. Baseline + improvements run 2 leaks only
-two channel topics, which come back in the answer to a \code{PATCH} on a channel the outsider is not
-in (attack 29). Milestone 2 + improvements run 2 leaks those two topics and the 3 deleted or edited
-public messages, which its workspace members can still recover. The apps that still leak a lot
-(Baseline + improvements run 1 at 11, All improvements run 2 at 13 of 18) are the runs that ran out
-of budget while the check still listed failing access probes. Milestone 2 + improvements run 1 leaks
-the most (19), because it hit the cap before it had built edit, delete or invitations. So the
-improvements reduced leaks where they were acted on, and they did not make an unfinished app safe.
+25 access-rule probes to the submit check (Section~\ref{sec:feedback}). Both final-setup apps and
+Baseline + improvements run 2 keep almost everything: two leak nothing, and All improvements run 2
+leaks the DM message and two topics. The topics come back in the answer to a \code{PATCH} on a
+channel the outsider is not in (attack 29), a write route the probes do not cover. Milestone 2 +
+improvements run 2 leaks the invite-only workspace's topic and the old text of an edited public
+message. The apps that still leak a lot are the runs that ran out of budget while the check still
+listed failing probes: Baseline + improvements run 1 (13 of 19) and Milestone 2 + improvements run 1
+(9), and in the first version Milestone 2 + improvements run 1 (19), which never built edit, delete
+or invitations. So the improvements reduced leaks where they were acted on, and they did not make an
+unfinished app safe.
 
-\paragraph{The same holes recur.} Across the 12 apps, the invite-only workspace leaked in 11 (the
+\paragraph{The same holes recur.} Across the 18 apps, the invite-only workspace leaked in 15 (the
 join route ignores \code{join\_mode}, an outsider can list or create invitations, or it can switch the
-workspace to open), a channel topic in 11 (often through a write route such as \code{PATCH}), the
-private channel's messages in 8, and files by id in 6. All of these are rules that are stated once in
-the contract but must hold on several routes, including the routes that change data. They are what
-we would write as specs and checks first.
+workspace to open), and its message bodies in 10; a channel topic leaked in 15 (often through a write
+route such as \code{PATCH}), the private channel's messages in 9, and files by id in 8. All of these
+are rules that are stated once in the contract but must hold on several routes, including the routes
+that change data. They are what we would write as specs and checks first.
 
 % ---------------------------------------------------------------------
 \section{What We Learned}
@@ -679,9 +704,9 @@ the forbidden request fail''. Specs and checks need refusals written out one by 
 route that can reach the same data, since the agent protects the route it was asked about and
 forgets the second and third way in.
 
-\paragraph{What we would do differently.} We would make the submit check stop the agent's cluster and
-boot \code{start.sh} cold before it probes, since the hidden tests always start from a cold boot. We
-would write refusal rules and checks from the first milestone on, treat every data path (REST, WebSocket replay, IRC, files) as its own surface, and
+\paragraph{What we would do differently.} We would have made every checker boot \code{start.sh} cold
+from the start, since the hidden tests always do and a cluster assembled by hand hides a broken
+script. We would write refusal rules and checks from the first milestone on, treat every data path (REST, WebSocket replay, IRC, files) as its own surface, and
 budget more repeats for the final settings and fewer for exploration.
 
 % ---------------------------------------------------------------------
@@ -691,7 +716,8 @@ Jiahao Chen Zhou built the coverage tool, the working memory, the submit check w
 probes and the kill guard, ran and re-checked the agent runs with his component A to E checks, did the trajectory
 study, wrote the red-team suite and wrote this report. Seoyoon Jeong built the contract ledger (Milestone 3), scored the
 Milestone 3 apps with her Milestone 2 check suite and ran the Milestone 3 UI-probe runs. In Milestone 4 she reviewed the
-final setup, found and fixed the bug that recorded the cost of a run as zero on newer litellm versions, wrote attacks 29
-and 30, and tested a cold-boot check of \code{start.sh} on our saved apps.
+final setup, added the cold-boot check of \code{start.sh} with its core flow and the boot gate, extended the kill guard
+to the agent's own PIDs, found and fixed the bug that recorded the cost of a run as zero on newer litellm versions, and
+wrote attacks 29 and 30.
 
 \end{document}

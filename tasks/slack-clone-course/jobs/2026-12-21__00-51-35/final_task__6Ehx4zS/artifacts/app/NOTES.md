@@ -1,0 +1,18 @@
+## Huddle implementation status
+- stdlib SQLite REST/SPA baseline in `/app/app.py`
+- supervised `/app/start.sh` runs HTTP nodes 8000/8001/8002, Redis, and IRC 6667
+- verified cold boot and health on all three nodes
+- verified auth, workspaces, channels, messages, threads, reactions, pins, read state, DMs, files, search, archive, edit/delete
+- verified multipart file upload/download MIME and disposition
+- verified IRC PASS/NICK/USER registration and bad-password rejection
+- verified WebSocket handshake and subscribe acknowledgement
+- verified private-channel join/read protections and WebSocket membership check
+- verified all pinned initial SPA selectors are present
+- final audit: search must filter inaccessible channels; Redis/IRC/listeners and all health endpoints must remain live
+- verified Redis respawn after SIGKILL and HTTP node respawn after SIGKILL
+- verified invitation lifecycle: targeted wrong-user 403, invited-user 200, reuse 404
+- verified private channel outsider reads/writes/reactions/pins all return 403
+- fixed invitation-list UnboundLocalError caused by local WebSocket time import
+- fixed new-channel secondary role, mention/unread read-state counts
+- fixed archived /unarchive command and foreign file attachment rejection
+- added message_files persistence and file metadata in messages
