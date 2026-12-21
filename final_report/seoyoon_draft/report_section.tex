@@ -1,0 +1,35 @@
+% Draft for the Milestone 4 report, written by Seoyoon Jeong. Numbers come from analysis/coldboot (README sections 12-19).
+\subsection*{Cold-boot submit check and root-cause probes (Seoyoon Jeong)}
+
+\paragraph{Problem.} The submit check probed the cluster the agent had left running, but the hidden tests start it cold
+(stopped cluster, then \code{/app/start.sh} alone). Four of nine saved Milestone 3 and 4 apps failed to come up in a fresh
+container, and one run killed its own process with a \code{pkill}-style command and ended with exit 143 at 18 of 50 minutes.
+
+\paragraph{Changes.} (1) The submit check stops the cluster, starts \code{/app/start.sh} alone and requires ports
+8000--8002, 6667 and 6379 and a foreground script. (2) A boot gate runs this check once more at the last submit, after the
+normal holds are used up. (3) A core-flow check signs up on each node, logs in on another, creates a workspace, posts on one
+node and reads on a third. (4) We extended the kill guard (Jiahao's refusal of name-based kills) to refuse any kill command that names the agent's own PID or one of its ancestors.
+(5) We fixed the cost recording: litellm 1.114.0 no longer loads its cost calculator, so two runs recorded \$0 and the \$3 cap was not enforced.
+
+\paragraph{Replay on saved apps (no model calls).} Over ten final apps from our runs, the cold-boot and core-flow check flagged the two apps that
+scored 0 and 17 of 240 in the team checks and passed eight others (86--173 of 240). Those two apps motivated the check, so this is
+not a held-out test. The gate holds at most twice: it detects a broken app, it does not repair it.
+
+\paragraph{Where the cascades came from.} In the team's 240-rule suite, 29--43 rules per app (UI groups excluded) failed with
+``setup failed'' in three of eight working apps. We rejected five explanations (malformed input killing servers: 224 requests on six
+apps, no 5xx; a missing database file; scoring noise: rescoring changed 0 of 240 rules; WebSocket open/close; restart artefacts).
+The cause was a handler that returns 409 for a duplicate username without rolling back its SQLite transaction, so every later write
+on any node hung for 5 seconds while reads still answered. Adding \code{rollback()} to the 409 branches of copies of the three apps gained
+33, 26 and 16 rules (mean 25 of 240). A second cause remained in two apps: a role-change route that answered 200 without storing the role (+13),
+and PATCH routes that read the request body a second time, got end-of-file and never answered, which also stored the role as null (+16 after the first fix). We added a probe for each (duplicate sign-up
+followed by log-ins on all nodes; promote, read back, create a private channel as the new admin). Both probes flag the apps where we found the defect and pass the eight other apps we replayed.
+
+\paragraph{Effect on the agent (not a measured gain).} In two further Bedrock runs with the 409 check on, both submitted
+and passed it (162 and 125 of 240). In one run the app had no database, so there was nothing to fix. In the other, the agent added
+\code{rollback()} to three 409 branches at steps 96 and 98; the check text first reached it at step 88. This is consistent with the check
+causing the fix, but with one run and no control we do not claim it. We do not claim that the average score rises: the scores of
+our twelve runs range from 0 to 173 of 240.
+
+\paragraph{Limits.} The gains above are measured on copies in which only the named lines were changed, on the same apps in which we found the causes.
+The 409 check covers duplicate sign-up only: in one run the agent left the duplicate-group branch without \code{rollback()}.
+Recorded Bedrock cost is about twice the price in the yaml; we have not compared it with the AWS bill.
