@@ -32,13 +32,10 @@ agent:
   # Improvements (see final_report/ and replay.md): true/false per experiment setting.
   api_coverage_tool: false
   memory: true
-  memory_trim_chars: 300
-  memory_keep_recent_steps: 6
-  memory_trim_every_steps: 5
   contract_ledger: false
   submit_check: true
   submit_check_cold_boot: true
-  submit_check_contract_probes: true
+  submit_check_contract_probes: false
   kill_guard: true
 environment:
   env:
