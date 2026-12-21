@@ -53,3 +53,11 @@ tests. Keep every change inside the repo.
 `pip install -r requirements.txt && bash start.sh` command) and `tasks/slack-clone-course/jobs/2026-12-21__00-51-35/`
 (run 1, 164 of 244; its app has no `requirements.txt`, so start it with `bash start.sh` alone).
 Their `/spec` copies are in `spec-copies/AI-5/` and `spec-copies/AI-4/`.
+
+**Full-budget test of the same setup (not the runs to replay):** `tasks/slack-clone-course/jobs/2026-12-21__13-15-42/`
+(136 of 244) and `tasks/slack-clone-course/jobs/2026-12-21__13-15-44/` (170 of 244); `/spec` copies in
+`spec-copies/AI-6/` and `spec-copies/AI-7/`. On Bedrock the cost meter charges each prompt token twice, so for these two
+runs only, `_calculate_cost` in `litellm_model.py` charged each token once at the yaml's prices (the changed file is in each
+job folder under `agent/mini-swe-agent-src/`). The committed code, prices and $3 cap are unchanged. Both apps answer on
+port 6379 with a small stub (`redis_stub.py`) in place of `redis-server`; the submit check only sends `PING`, so it did
+not catch this.
