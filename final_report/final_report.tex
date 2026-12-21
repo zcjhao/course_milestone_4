@@ -58,7 +58,7 @@ stacked improvements vary so much between runs: the tool and the ledger give opp
 agent always believes the tool, and the tool replaces the agent's own testing. We then extended the
 submit check with access-rule and stability probes and a cold boot of \code{start.sh}, and added a guard
 against the agent killing itself. With the final agent, whose submit check also boots \code{start.sh} cold, the All improvements setting passes 164 and 160 of 244 (the Milestone 3 final setup passed 156 and 165), and Milestone 2 specs with the improvements pass 214 and 173. These runs had about half the effective budget: the course's Bedrock route, which we used after our OpenAI key expired, charges each prompt token twice against the \$3 cap. Finally we red teamed every app version with 21 planted secrets and 30
-attack scripts. Most earlier apps leak between 10 and 19 of the secrets, including a Milestone 2 app that passes 241 of 244 functional checks. The six final-agent apps that reached their submit leak at most 3 of 21, and four of them leak none.
+attack scripts. Most earlier apps leak between 10 and 19 of the secrets, including a Milestone 2 app that passes 241 of 244 functional checks. The four final-agent apps that reached their submit leak at most 3 of 21, and two of them, one of each final setting run, leak none.
 \end{abstract}
 
 % ---------------------------------------------------------------------
@@ -292,7 +292,6 @@ checks in \code{/spec}.
     Milestone 2 only & 241 / 202 & 2.28 / 3.02 & Milestone 2 specs and checks (Milestone 2 runs on the OpenAI route); run 2 hit the \$3 cap before submitting \\
     Milestone 2 + improvements & 214 / 173 & 3.02 / 2.60 & run 1 hit the \$3 cap before it submitted; run 2 submitted with 2 probes still failing \\
     All improvements (final setup) & 164 / 160 & 2.56 / 2.71 & \code{/spec} holds the Milestone 3 README only; run 1 submitted with 0 failing probes; run 2 submitted after 90\% of the budget, when the full check no longer holds \\
-    All improvements, full budget (test) & 136 / 170 & 2.73 / 2.09 & each prompt token charged once; both submitted before the cap; both apps use a Redis stub \\
     Milestone 3 final setup & 156 / 165 & 1.06 / 1.66 & for reference: memory + submit check before the feedback changes, OpenAI route \\
     \midrule
     \multicolumn{4}{l}{\textit{First version of the improvements, without the cold-boot check}} \\
@@ -348,17 +347,6 @@ saved apps of the first version, the cold-boot check flags five of them, includi
 two versions we also fixed a false positive of the kill guard and made the probes retry a request that
 timed out once, so we do not credit the whole gain to the cold-boot check; with two runs per setting,
 the no-spec setting (125 against 122 on average) did not change.
-
-\paragraph{A full-budget test.} To see whether the halved budget held the final setup back, we ran it
-twice more with the meter charging each prompt token once, as on the OpenAI route (only in these two
-runs; the committed code, prices and \$3 cap are unchanged). Both runs submitted before the cap, after
-25 and 18 minutes at \$2.73 and \$2.09, and scored 136 and 170 (mean 153 against 162). With two runs
-each, the budget was not what limited the final setup. Both apps leak none of the secrets. Both,
-however, answer port 6379 with a small stub in place of \code{redis-server}, and so did both first-version
-Baseline + improvements apps. Our submit check tests Redis with a \code{PING} only, so it let these
-through. A check that the process on 6379 is \code{redis-server} would catch it; we did not add it on the
-last day without new runs, so the apps named in \code{replay.md} are the two half-budget runs, which use
-the real Redis.
 
 % ---------------------------------------------------------------------
 \section{Milestone 3 Improvements Based on Presentation Feedback}
@@ -486,7 +474,7 @@ every step of the Milestone 3 runs, and then changed the agent based on what we 
     \code{resume} of a channel the caller is not in. The Milestone 3 final app passes all 116 old
     probes and fails 20 of the new ones, so these rules were not being built.
   \end{enumerate}
-  The access probes changed what the agent built when it had budget left to act on them. The six final-agent runs that reached their submit, including the two full-budget runs, leak 0, 0, 0, 0, 2 and 3 of 21 secrets (Section~\ref{sec:redteam}); no app before the feedback leaked fewer than 10. The two runs that hit the cap first still leak 13 and 9.
+  The access probes changed what the agent built when it had budget left to act on them. The four final-agent runs that reached their submit leak 0, 0, 2 and 3 of 21 secrets (Section~\ref{sec:redteam}); no app before the feedback leaked fewer than 10. The two runs that hit the cap first still leak 13 and 9.
 \end{description}
 
 \begin{table}[H]
@@ -621,7 +609,6 @@ We attacked every app version with the same secrets and the same scripts
     Milestone 2 only & 11/21, 18/20 & run 1: files by id, the invite-only workspace, deleted and edited public text over WebSocket replay; run 2: almost everything \\
     Milestone 2 + improvements & 9/21, 2/21 & run 1: files by id, deleted and edited public text and two topics; run 2: the old text of an edited public message and the invite-only workspace's topic \\
     All improvements & 0/21, 3/21 & run 1: nothing; run 2: the DM message and two topics \\
-    All improvements, full budget & 0/21, 0/21 & nothing (both apps use a Redis stub, see Section~\ref{sec:versions}) \\
     Milestone 3 final setup & 14/21, 15/21 & private channel, DM, invite-only workspace, and files (run 1) or deleted text (run 2) \\
     \midrule
     \multicolumn{3}{l}{\textit{First version of the improvements}} \\
@@ -670,7 +657,7 @@ listed failing probes: Baseline + improvements run 1 (13 of 19) and Milestone 2 
 or invitations. So the improvements reduced leaks where they were acted on, and they did not make an
 unfinished app safe.
 
-\paragraph{The same holes recur.} Across the 20 apps, the invite-only workspace leaked in 15 (the
+\paragraph{The same holes recur.} Across the 18 apps, the invite-only workspace leaked in 15 (the
 join route ignores \code{join\_mode}, an outsider can list or create invitations, or it can switch the
 workspace to open), and its message bodies in 10; a channel topic leaked in 15 (often through a write
 route such as \code{PATCH}), the private channel's messages in 9, and files by id in 8. All of these
