@@ -15,6 +15,8 @@ tests. Keep every change inside the repo.
     submit check runs (routes, behaviour rules, access rules, stability, `--resilience`).
   - `mini-swe-agent/src/minisweagent/tools/contract_ledger.py`, `mini-swe-agent/tests/tools/`: the
     contract ledger and its tests (off in the final setup).
+  - `mini-swe-agent/src/minisweagent/models/litellm_model.py`: loads `litellm.cost_calculator`
+    explicitly, so the run's cost (and the $3 cap) is recorded on current litellm versions.
   - `mini-swe-agent/pyproject.toml`: registers the `api-coverage` and `contract-ledger` commands.
   - `tasks/slack-clone-course/course-staff-files/final_task/agent_llm_config/mswea-openai-gpt-5.6-luna-no-reasoning.yaml`
     and `mswea-bedrock-gpt-5.6-luna-no-reasoning.yaml`: the prompt text for each improvement (inside

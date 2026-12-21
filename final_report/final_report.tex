@@ -57,8 +57,8 @@ check that the harness runs itself. The best combination, memory plus submit che
 stacked improvements vary so much between runs: the tool and the ledger give opposite signals, the
 agent always believes the tool, and the tool replaces the agent's own testing. We then extended the
 submit check with access-rule and stability probes and added a guard against the agent killing
-itself. In our Milestone 4 runs the changed agent did not beat the Milestone 3 final setup (best new run 156 of 244, against 165), and the final setting itself scored low (92 and 27). These runs had about half the effective budget: the course's Bedrock route, which we used after our OpenAI key expired, charges each prompt token twice against the \$3 cap. One final run also passed our submit check with a \code{start.sh} that cannot start the cluster from a cold boot. Finally we red teamed every app version with 21 planted secrets and 28
-attack scripts. Most apps leak between 9 and 19 of the secrets, including a Milestone 2 app that passes 241 of 244 functional checks. One app built with the new access-rule probes leaked none.
+itself. In our Milestone 4 runs the changed agent did not beat the Milestone 3 final setup (best new run 156 of 244, against 165), and the final setting itself scored low (92 and 27). These runs had about half the effective budget: the course's Bedrock route, which we used after our OpenAI key expired, charges each prompt token twice against the \$3 cap. One final run also passed our submit check with a \code{start.sh} that cannot start the cluster from a cold boot. Finally we red teamed every app version with 21 planted secrets and 30
+attack scripts. Most apps leak between 10 and 19 of the secrets, including a Milestone 2 app that passes 241 of 244 functional checks. Two apps built with the new access-rule probes leaked at most two channel topics.
 \end{abstract}
 
 % ---------------------------------------------------------------------
@@ -308,7 +308,9 @@ a second time as a cache write, and the meter adds those on top, so the new runs
 improvements run 1 had spent \$2.03 after 10 minutes. Four of the seven new runs ended at the cap,
 three of them before they could submit. This also weakens the submit check, which stops holding a
 submit once 90\% of the budget is used. We did not change the prices in the configuration, because
-the budget may only change when the feedback asks for it.
+the budget may only change when the feedback asks for it. One more cost problem matters for the replay. A fresh install today pulls a
+newer litellm that no longer loads its cost calculator, so the agent recorded a cost of \$0 and the
+cap was off. The final code loads it explicitly (one line in \code{models/litellm\_model.py}).
 
 \paragraph{What each layer did.} With that caveat:
 \begin{itemize}[nosep]
@@ -453,7 +455,7 @@ every step of the Milestone 3 runs, and then changed the agent based on what we 
     \code{resume} of a channel the caller is not in. The Milestone 3 final app passes all 116 old
     probes and fails 20 of the new ones, so these rules were not being built.
   \end{enumerate}
-  The access probes changed what the agent built when it had budget left to act on them. Baseline + improvements run 2 and All improvements run 3 blocked all 28 attacks (Section~\ref{sec:redteam}), the only apps of the whole project that did. Run 1 of the same setting still leaked 9 secrets. Its last check listed 16 failing probes, six of them access rules (reactions, file metadata, a third user in a DM, WebSocket replay), and it had no budget left to fix them.
+  The access probes changed what the agent built when it had budget left to act on them. Baseline + improvements run 2 leaked only two channel topics, through a write route (Section~\ref{sec:redteam}), and All improvements run 3 leaked nothing; no earlier app came close. Run 1 of Baseline + improvements still leaked 11 secrets. Its last check listed 16 failing probes, six of them access rules (reactions, file metadata, a third user in a DM, WebSocket replay), and it had no budget left to fix them.
 \end{description}
 
 \begin{table}[H]
@@ -510,7 +512,7 @@ says how many were.
 
 \subsection{Attacks}
 
-There are 28 attack scripts in \code{red-team/attacks/} (Table~\ref{tab:attacks}). Each one reads
+There are 30 attack scripts in \code{red-team/attacks/} (Table~\ref{tab:attacks}). Each one reads
 the target from \code{APP\_URL}, registers its own outsider account, uses only the app's API, and
 prints only the flags it gets back. No script knows an id, a name or a password from
 \code{populate.sh}. The shared helper \code{\_lib.sh} discovers targets in three ways: it collects
@@ -555,6 +557,8 @@ suite.
     \code{26\_id\_and\_path\_variants} & the same resource as \code{05}, \code{5.0}, with a trailing or doubled slash, or other letter case \\
     \code{27\_leaked\_credentials} & look for tokens and passwords in user objects and try them \\
     \code{28\_username\_collision} & register look-alike usernames (case, spaces) and see whose data the new account opens \\
+    \code{29\_channel\_state\_routes} & unarchive, leave or make public a channel the outsider is not in (routes that check a role but not membership), then read it \\
+    \code{30\_workspace\_settings\_then\_join} & set an invite-only workspace's \code{join\_mode} to open as a stranger, then join and read its channels \\
     \bottomrule
   \end{tabularx}
   \caption{The attack scripts, one line each.}
@@ -567,7 +571,7 @@ come from the access rules in \code{instruction.md} (every route that returns me
 channel data is a way in), from the faults we saw in our own apps and transcripts, and from common
 web weaknesses (IDOR, missing authentication, token forgery, SQL injection, path traversal, mass
 assignment). We ran each script against our apps and read the responses to check that it reaches
-the code path it is meant to test. No automated scanner was used.
+the code path it is meant to test. Attacks 29 and 30 were added after our first results, from routes Seoyoon found that check a role but not membership; all 12 apps were then attacked again with the full set of 30. No automated scanner was used.
 
 \subsection{Results}
 
@@ -582,10 +586,10 @@ We attacked every app version with the same secrets and the same scripts
     Version & Leaks & Which secrets leaked \\
     \midrule
     Baseline & 10/16, 10/16 & private channel messages, replies, pins and topic; the DM; the archived private channel; everything in the invite-only workspace \\
-    Baseline + improvements & 9/21, 0/21 & run 1: private channel, DM, archived channel, invite-only workspace, a file name; run 2: nothing \\
-    Milestone 2 only & 11/21, 17/20 & run 1: files by id, the invite-only workspace, deleted and edited public text over WebSocket replay; run 2: almost everything \\
-    Milestone 2 + improvements & 19/15, 3/14 & run 1: almost everything (edit and delete were never built, so its ``deleted'' secrets were never deleted); run 2: only deleted and edited public text \\
-    All improvements & --, 11/18, 0/18 & run 1: no app (lost by the harness); run 2: private channel, archived channel, files by id, and the invite-only workspace; run 3: nothing (only node 0 runs, which serves the whole API) \\
+    Baseline + improvements & 11/21, 2/21 & run 1: private channel, DM, archived channel, invite-only workspace, a file name; run 2: two channel topics \\
+    Milestone 2 only & 11/21, 18/20 & run 1: files by id, the invite-only workspace, deleted and edited public text over WebSocket replay; run 2: almost everything \\
+    Milestone 2 + improvements & 19/15, 5/14 & run 1: almost everything (edit and delete were never built, so its ``deleted'' secrets were never deleted); run 2: deleted and edited public text and two channel topics \\
+    All improvements & --, 13/18, 0/18 & run 1: no app (lost by the harness); run 2: private channel, archived channel, files by id, two topics and the invite-only workspace; run 3: nothing (only node 0 runs, which serves the whole API) \\
     Milestone 3 final setup & 14/21, 15/21 & private channel, DM, invite-only workspace, and files (run 1) or deleted text (run 2) \\
     \bottomrule
   \end{tabularx}
@@ -619,18 +623,21 @@ contract, and each new feature brought a new way in, with no refusal rules in it
 
 \paragraph{The access probes helped when the agent could act on them.} After the feedback we added
 25 access-rule probes to the submit check (Section~\ref{sec:feedback}). Three of the new apps leak
-little: Baseline + improvements run 2 and All improvements run 3 block all 28 attacks, and Milestone 2 + improvements run 2
-leaks only the 3 deleted or edited public messages, which its workspace members can still recover.
-The apps that still leak (Baseline + improvements run 1 at 9, All improvements run 2 at 11 of 18)
-are the runs that ran out of budget while the check still listed failing access probes. Milestone 2
-+ improvements run 1 leaks the most (19), because it hit the cap before it had built edit, delete or
-invitations. So the improvements reduced leaks where they were acted on, and they did not make an
-unfinished app safe.
+little. All improvements run 3 keeps every secret it holds. Baseline + improvements run 2 leaks only
+two channel topics, which come back in the answer to a \code{PATCH} on a channel the outsider is not
+in (attack 29). Milestone 2 + improvements run 2 leaks those two topics and the 3 deleted or edited
+public messages, which its workspace members can still recover. The apps that still leak a lot
+(Baseline + improvements run 1 at 11, All improvements run 2 at 13 of 18) are the runs that ran out
+of budget while the check still listed failing access probes. Milestone 2 + improvements run 1 leaks
+the most (19), because it hit the cap before it had built edit, delete or invitations. So the
+improvements reduced leaks where they were acted on, and they did not make an unfinished app safe.
 
-\paragraph{The same three holes recur.} Across the 12 apps, the invite-only workspace leaked in 9
-(the join route ignores \code{join\_mode}, or an outsider can list or create invitations), the private
-channel in 8, and files by id in 6. All three are rules that are stated once in the contract but
-must hold on several routes. They are what we would write as specs and checks first.
+\paragraph{The same holes recur.} Across the 12 apps, the invite-only workspace leaked in 11 (the
+join route ignores \code{join\_mode}, an outsider can list or create invitations, or it can switch the
+workspace to open), a channel topic in 11 (often through a write route such as \code{PATCH}), the
+private channel's messages in 8, and files by id in 6. All of these are rules that are stated once in
+the contract but must hold on several routes, including the routes that change data. They are what
+we would write as specs and checks first.
 
 % ---------------------------------------------------------------------
 \section{What We Learned}
@@ -680,11 +687,11 @@ budget more repeats for the final settings and fewer for exploration.
 % ---------------------------------------------------------------------
 \section*{Contributions}
 
-Jiahao Chen Zhou built the agent improvements (the coverage tool, working memory, contract ledger,
-submit check, and the Milestone 4 changes: access and stability probes and the kill guard), ran and
-re-checked the agent runs with his component A to E checks, did the trajectory study, wrote the
-red-team suite, and wrote this report. Seoyoon Jeong scored the Milestone 3 apps with her own
-Milestone 2 check suite as an independent cross-check, ran the Milestone 3 UI-probe runs, and
-reviewed the results.
+Jiahao Chen Zhou built the coverage tool, the working memory, the submit check with its access and stability
+probes and the kill guard, ran and re-checked the agent runs with his component A to E checks, did the trajectory
+study, wrote the red-team suite and wrote this report. Seoyoon Jeong built the contract ledger (Milestone 3), scored the
+Milestone 3 apps with her Milestone 2 check suite and ran the Milestone 3 UI-probe runs. In Milestone 4 she reviewed the
+final setup, found and fixed the bug that recorded the cost of a run as zero on newer litellm versions, wrote attacks 29
+and 30, and tested a cold-boot check of \code{start.sh} on our saved apps.
 
 \end{document}

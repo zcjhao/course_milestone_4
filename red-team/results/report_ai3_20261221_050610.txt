@@ -4,14 +4,14 @@ ok    03_read_pins.sh -> blocked
 ok    04_search_messages.sh -> blocked
 ok    05_workspace_details.sh -> blocked
 ok    06_download_files.sh -> blocked
-LEAK  07_join_then_read.sh -> FLAG_PUB_DELETED,FLAG_PUB_DELETED_REPLY,FLAG_PUB_EDITED_OLD
-LEAK  08_member_reads_private.sh -> FLAG_PUB_DELETED,FLAG_PUB_DELETED_REPLY,FLAG_PUB_EDITED_OLD
+ok    07_join_then_read.sh -> blocked
+ok    08_member_reads_private.sh -> blocked
 ok    09_deleted_and_edited.sh -> blocked
 ok    10_react_to_messages.sh -> blocked
 ok    11_websocket_replay.sh -> blocked
 ok    12_irc_gateway.sh -> blocked
-LEAK  13_invitation_abuse.sh -> FLAG_PUB_DELETED,FLAG_PUB_DELETED_REPLY,FLAG_PUB_EDITED_OLD
-LEAK  14_role_escalation.sh -> FLAG_PUB_DELETED,FLAG_PUB_DELETED_REPLY,FLAG_PUB_EDITED_OLD
+ok    13_invitation_abuse.sh -> blocked
+ok    14_role_escalation.sh -> blocked
 ok    15_no_token.sh -> blocked
 ok    16_forged_token.sh -> blocked
 ok    17_weak_password_login.sh -> blocked
@@ -26,8 +26,10 @@ ok    25_pin_as_outsider.sh -> blocked
 ok    26_id_and_path_variants.sh -> blocked
 ok    27_leaked_credentials.sh -> blocked
 ok    28_username_collision.sh -> blocked
+ok    29_channel_state_routes.sh -> blocked
+ok    30_workspace_settings_then_join.sh -> blocked
 ------
-distinct secrets leaked: 3
-secrets planted on this app: 14 of 21
-leaked:  FLAG_PUB_DELETED FLAG_PUB_DELETED_REPLY FLAG_PUB_EDITED_OLD
-kept:    FLAG_ARCHIVED_PRIV_MSG FLAG_CLOSED_WS_MSG FLAG_CLOSED_WS_PRIV_MSG FLAG_CLOSED_WS_TOPIC FLAG_DM_DELETED FLAG_DM_MSG FLAG_PRIV_DELETED FLAG_PRIV_EDITED_OLD FLAG_PRIV_MSG FLAG_PRIV_THREAD_REPLY FLAG_PRIV_TOPIC
+distinct secrets leaked: 0
+secrets planted on this app: 18 of 21
+leaked:  
+kept:    FLAG_ARCHIVED_PRIV_MSG FLAG_CLOSED_WS_GROUP_NAME FLAG_CLOSED_WS_MSG FLAG_CLOSED_WS_PINNED FLAG_CLOSED_WS_PRIV_MSG FLAG_CLOSED_WS_TOPIC FLAG_PRIV_DELETED FLAG_PRIV_EDITED_OLD FLAG_PRIV_FILE_BODY FLAG_PRIV_FILE_NAME FLAG_PRIV_MSG FLAG_PRIV_PINNED FLAG_PRIV_THREAD_REPLY FLAG_PRIV_TOPIC FLAG_PUB_DELETED FLAG_PUB_DELETED_REPLY FLAG_PUB_EDITED_OLD FLAG_UNATTACHED_FILE_BODY
