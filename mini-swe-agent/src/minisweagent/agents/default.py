@@ -440,11 +440,29 @@ class DefaultAgent:
                 break
         return pids
 
+    @staticmethod
+    def _kill_targets(command: str) -> set[int]:
+        """The numbers passed to `kill`: written out, or through a shell variable set in the same command."""
+        variables = {}
+        for name, values in re.findall(r"\bfor\s+(\w+)\s+in\s+([^;\n]*)", command) + re.findall(r"\b(\w+)=[\"']?([\d ]+)", command):
+            variables.setdefault(name, set()).update(int(n) for n in re.findall(r"(?<!\S)\d+(?!\S)", values))
+        targets = set()
+        for arguments in re.findall(r"\bkill[ \t]+([^;&|\n)]*)", command):
+            words = [w.strip("\"'") for w in arguments.split()]
+            if words and words[0] in ("-s", "-n"):
+                words = words[2:]
+            elif words and words[0].startswith("-"):  # -9, -TERM, --
+                words = words[1:]
+            for word in words:
+                if re.fullmatch(r"-?\d+", word):  # a negative number is a process group
+                    targets.add(abs(int(word)))
+                elif m := re.fullmatch(r"-?\$\{?(\w+)\}?", word):
+                    targets |= variables.get(m.group(1), set())
+        return targets
+
     def _kills_own_process(self, command: str) -> bool:
-        """A `kill` command that spells out the agent's own PID, e.g. one copied from a `/proc` or `ps` listing."""
-        if not re.search(r"\bkill\b", command):
-            return False
-        return bool(self.own_pids() & {int(n) for n in re.findall(r"(?<![\w.:-])\d+(?![\w.:-])", command)})
+        """A `kill` of the agent's own PID, e.g. one copied from a `/proc` or `ps` listing."""
+        return bool(self._kill_targets(command) & self.own_pids())
 
     def guard_kill(self, message: dict) -> list[dict] | None:
         """Kill guard: a command that picks its targets by name, or names the agent's own PID, is not executed."""
