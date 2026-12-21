@@ -1,35 +1,57 @@
-% Draft for the Milestone 4 report, written by Seoyoon Jeong. Numbers come from analysis/coldboot (README sections 12-19).
-\subsection*{Cold-boot submit check and root-cause probes (Seoyoon Jeong)}
+% DRAFT by Seoyoon Jeong, rough on purpose: edit, shorten or drop anything. Numbers come from the PR description (#1-#7).
+% Part A goes after the Feedback subsections (Section "Improvements Based on Presentation Feedback").
+% Part B goes into Section "Red Teaming" (Attacks and Results). Part C replaces the Contributions paragraph
+% (see contributions_paragraph.tex).
 
-\paragraph{Problem.} The submit check probed the cluster the agent had left running, but the hidden tests start it cold
-(stopped cluster, then \code{/app/start.sh} alone). Four of nine saved Milestone 3 and 4 apps failed to come up in a fresh
-container, and one run killed its own process with a \code{pkill}-style command and ended with exit 143 at 18 of 50 minutes.
+%% ---------- Part A ----------
+\subsection*{Cold-boot submit check and root-cause probes}
 
-\paragraph{Changes.} (1) The submit check stops the cluster, starts \code{/app/start.sh} alone and requires ports
-8000--8002, 6667 and 6379 and a foreground script. (2) A boot gate runs this check once more at the last submit, after the
-normal holds are used up. (3) A core-flow check signs up on each node, logs in on another, creates a workspace, posts on one
-node and reads on a third. (4) We extended the kill guard (Jiahao's refusal of name-based kills) to refuse any kill command that names the agent's own PID or one of its ancestors.
-(5) We fixed the cost recording: litellm 1.114.0 no longer loads its cost calculator, so two runs recorded \$0 and the \$3 cap was not enforced.
+\paragraph{Problem.} The submit check probed the cluster the agent had left running, but the hidden tests start it
+cold (stopped cluster, then \code{/app/start.sh} alone). Four of nine saved apps failed to come up in a fresh
+container, and one run killed its own process with a \code{pkill}-style command and ended with exit 143 at 18 of
+50 minutes. In the team checks, three of eight working apps also lost 29--43 rules each to a cascade of
+``setup failed'' results.
 
-\paragraph{Replay on saved apps (no model calls).} Over ten final apps from our runs, the cold-boot and core-flow check flagged the two apps that
-scored 0 and 17 of 240 in the team checks and passed eight others (86--173 of 240). Those two apps motivated the check, so this is
-not a held-out test. The gate holds at most twice: it detects a broken app, it does not repair it.
+\paragraph{Technique.} Check what the grader sees: stop the cluster, boot it from \code{start.sh} alone, then run
+the same flow a grader starts with. Turn each failure we can explain into a probe derived only from
+\code{instruction.md}, so the agent is told where to look.
 
-\paragraph{Where the cascades came from.} In the team's 240-rule suite, 29--43 rules per app (UI groups excluded) failed with
-``setup failed'' in three of eight working apps. We rejected five explanations (malformed input killing servers: 224 requests on six
-apps, no 5xx; a missing database file; scoring noise: rescoring changed 0 of 240 rules; WebSocket open/close; restart artefacts).
-The cause was a handler that returns 409 for a duplicate username without rolling back its SQLite transaction, so every later write
-on any node hung for 5 seconds while reads still answered. Adding \code{rollback()} to the 409 branches of copies of the three apps gained
-33, 26 and 16 rules (mean 25 of 240). A second cause remained in two apps: a role-change route that answered 200 without storing the role (+13),
-and PATCH routes that read the request body a second time, got end-of-file and never answered, which also stored the role as null (+16 after the first fix). We added a probe for each (duplicate sign-up
-followed by log-ins on all nodes; promote, read back, create a private channel as the new admin). Both probes flag the apps where we found the defect and pass the eight other apps we replayed.
+\paragraph{Implementation.} (1) The submit check stops the cluster and requires ports 8000--8002, 6667 and 6379
+and a foreground \code{start.sh}. (2) A boot gate repeats this at the last submit, up to two more holds.
+(3) A core-flow check signs up on each node, logs in on another, creates a workspace, posts and reads on a third,
+and repeats a sign-up on a second node (expects 409) before logging in everywhere. (4) The kill guard now also
+refuses a kill that names the agent's own PID or an ancestor (the name-based part was already there).
+(5) A probe promotes a member, reads the member list back and creates a private channel as the new admin.
+(6) \code{litellm.cost_calculator} is imported explicitly: litellm 1.114.0 no longer loads it, so two runs recorded
+\$0 and the \$3 cap was not enforced. Code is in \code{mini-swe-agent/src/minisweagent/tools/} and
+\code{agents/default.py}; 233 unit tests pass.
 
-\paragraph{Effect on the agent (not a measured gain).} In two further Bedrock runs with the 409 check on, both submitted
-and passed it (162 and 125 of 240). In one run the app had no database, so there was nothing to fix. In the other, the agent added
-\code{rollback()} to three 409 branches at steps 96 and 98; the check text first reached it at step 88. This is consistent with the check
-causing the fix, but with one run and no control we do not claim it. We do not claim that the average score rises: the scores of
-our twelve runs range from 0 to 173 of 240.
+\paragraph{Results.} \emph{Replay, no model calls.} Over ten saved final apps, the cold-boot and core-flow check
+flagged the two apps that scored 0 and 17 of 240 in the team checks and passed eight others (86--173); the
+409 sequence flagged exactly the three apps with the defect (on1, n1, m2) and passed the other seven.
+These apps motivated the checks, so this is not a held-out test.
+\emph{Root causes.} We rejected five explanations (malformed input: 224 requests on six apps, no 5xx; a missing
+database file; scoring noise: rescoring changed 0 of 240 rules; WebSocket open/close; restart artefacts). The cause
+was a handler that returns 409 without rolling back its SQLite transaction, so later writes hung for 5 seconds while
+reads still answered. Adding \code{rollback()} to the 409 branches of copies gained 33, 26 and 16 of 240 (mean 25).
+A second cause remained in two apps: a role route that answered 200 without storing the role (+13), and PATCH routes
+that read the request body a second time, got end-of-file and never answered (+16 after the first fix). Each probe
+flags the apps where we found the defect and passes the eight other apps we replayed.
+\emph{Two further Bedrock runs.} Both submitted and passed the 409 check (162 and 125 of 240). In one the app had
+no database; in the other the agent added \code{rollback()} to three 409 branches at steps 96 and 98, after the
+check text first reached it at step 88. One run, no control: we do not claim the check caused it, and we do not
+claim the average score rises (our twelve runs range from 0 to 173 of 240).
 
-\paragraph{Limits.} The gains above are measured on copies in which only the named lines were changed, on the same apps in which we found the causes.
-The 409 check covers duplicate sign-up only: in one run the agent left the duplicate-group branch without \code{rollback()}.
-Recorded Bedrock cost is about twice the price in the yaml; we have not compared it with the AWS bill.
+\paragraph{Limits.} Gains are measured on copies where only the named lines changed, on the apps where we found
+the causes. The 409 check covers duplicate sign-up only. Recorded Bedrock cost is about twice the yaml price; we have
+not compared it with the AWS bill.
+
+%% ---------- Part B ----------
+\paragraph{Two further attacks (Red Teaming, Attacks).} \code{29\_channel\_state\_routes.sh} tries routes that check
+a role but not channel membership (unarchive, leave, make a private channel public) on every channel id, then reads
+through every route. \code{30\_workspace\_settings\_then\_join.sh} tries to open an invite-only workspace through its
+settings route, then joins and reads. Both follow the same rules as the other attacks (outsider account, ids found
+through the API, only \code{FLAG\_} output). \code{run\_nodes.sh} runs an attack set on each of the three nodes.
+Run on ten final apps with the 28 existing attacks, the two new attacks found secrets the 28 missed on three apps
+(bd1 +2, n1 +2, r2 +1) and were blocked elsewhere. Distinct secrets leaked per app:
+r1 0, on1 3, on2 1, bd1 2, bd2 6, m1 15, m2 4, n1 10, off1 5, r2 6.
