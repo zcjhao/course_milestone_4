@@ -48,6 +48,8 @@ tests. Keep every change inside the repo.
   `./run_student_bedrock.sh 4 --n-attempts 1` (same model, GPT 5.6 Luna, and the same `agent:`
   section). Either command runs the final setup.
 
-**Final "All improvements" runs:** `tasks/slack-clone-course/jobs/2026-12-21__00-51-35/` (run 1, 164 of
-244 on our checks, the app to replay and red-team) and `tasks/slack-clone-course/jobs/2026-12-21__01-11-25/`
-(run 2, 160 of 244). Their `/spec` copies are in `spec-copies/AI-4/` and `spec-copies/AI-5/`.
+**Final "All improvements" runs:** `tasks/slack-clone-course/jobs/2026-12-21__01-11-25/` (run 2, 160 of
+244 on our checks, the app to replay and red-team; it starts with the README's
+`pip install -r requirements.txt && bash start.sh` command) and `tasks/slack-clone-course/jobs/2026-12-21__00-51-35/`
+(run 1, 164 of 244; its app has no `requirements.txt`, so start it with `bash start.sh` alone).
+Their `/spec` copies are in `spec-copies/AI-5/` and `spec-copies/AI-4/`.
